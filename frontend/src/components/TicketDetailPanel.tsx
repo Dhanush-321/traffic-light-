@@ -145,6 +145,42 @@ export function TicketDetailPanel({
         </div>
       )}
 
+      <div className="ai-triage-box" aria-label="AI triage summary">
+        <div className="ai-triage-box__header">
+          <p className="detail-description__label">AI Triage</p>
+          {ticket.ai_result?.mock && (
+            <span className="mock-pill">Mock AI</span>
+          )}
+        </div>
+
+        {!ticket.ai_result ? (
+          <p className="ai-triage-box__note">Not triaged by AI.</p>
+        ) : ticket.ai_result.error ? (
+          <p className="ai-triage-box__note">
+            AI triage unavailable — routed for manual review.
+          </p>
+        ) : (
+          <dl className="ai-triage-grid">
+            <div className="detail-grid__item">
+              <dt>Validity</dt>
+              <dd>
+                {ticket.ai_result.is_valid
+                  ? "Valid fault photo"
+                  : "Flagged as invalid"}
+              </dd>
+            </div>
+            <div className="detail-grid__item">
+              <dt>Confidence</dt>
+              <dd>
+                {typeof ticket.ai_result.confidence === "number"
+                  ? `${Math.round(ticket.ai_result.confidence * 100)}%${ticket.ai_result.confidence < 0.6 ? " (Low — review needed)" : ""}`
+                  : "Unknown"}
+              </dd>
+            </div>
+          </dl>
+        )}
+      </div>
+
       <dl className="detail-grid">
         <div className="detail-grid__item">
           <dt>Status</dt>

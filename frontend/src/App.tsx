@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { fetchHealthStatus } from "./api/health";
 import { ReportForm } from "./components/ReportForm";
 import { StaffDashboard } from "./components/StaffDashboard";
 
@@ -6,6 +7,19 @@ type ActiveView = "report" | "dashboard";
 
 export function App() {
   const [activeView, setActiveView] = useState<ActiveView>("report");
+  const [mockAi, setMockAi] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void fetchHealthStatus().then((status) => {
+      if (active && status) {
+        setMockAi(Boolean(status.mock_ai));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="app-root">
@@ -32,6 +46,13 @@ export function App() {
           </nav>
         </div>
       </header>
+
+      {mockAi && (
+        <div className="mock-ai-banner" role="status" aria-live="polite">
+          <strong>Mock AI Mode Active</strong> — AI triage is running in offline
+          demo mode (no live Gemini API calls).
+        </div>
+      )}
 
       <main>
         {activeView === "report" ? <ReportForm /> : <StaffDashboard />}

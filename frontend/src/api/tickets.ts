@@ -23,6 +23,14 @@ export const TICKET_PRIORITIES = ["P1", "P2", "P3"] as const;
 
 export type Priority = (typeof TICKET_PRIORITIES)[number];
 
+export interface AIResult {
+  is_valid?: boolean;
+  hazard_type?: string;
+  confidence?: number;
+  mock?: boolean;
+  error?: string;
+}
+
 export interface TicketItem {
   id: string;
   feeder_id: string | null;
@@ -36,6 +44,7 @@ export interface TicketItem {
   report_count: number;
   image_signed_url: string | null;
   description: string | null;
+  ai_result: AIResult | null;
 }
 
 export interface TicketFilters {

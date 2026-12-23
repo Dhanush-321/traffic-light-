@@ -1,10 +1,11 @@
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 
 class DatabaseError(Exception):
@@ -35,6 +36,7 @@ class TicketRecord:
     report_count: int
     latest_image_path: str | None = None
     latest_description: str | None = None
+    latest_ai_result: dict[str, Any] | None = None
 
 
 class DatabaseRepository(Protocol):
@@ -51,6 +53,7 @@ class DatabaseRepository(Protocol):
         status: str,
         priority: str | None,
         source: str,
+        ai_result: dict[str, Any] | None = None,
     ) -> CreatedReportRecord: ...
 
     def list_tickets(
@@ -115,6 +118,7 @@ class PostgresRepository:
         status: str,
         priority: str | None,
         source: str,
+        ai_result: dict[str, Any] | None = None,
     ) -> CreatedReportRecord:
         try:
             with self._connect() as conn:
@@ -157,7 +161,7 @@ class PostgresRepository:
                             %s,
                             %s,
                             ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
-                            NULL,
+                            %s,
                             %s
                         )
                         RETURNING id, image_url
@@ -168,6 +172,7 @@ class PostgresRepository:
                             description,
                             longitude,
                             latitude,
+                            Jsonb(ai_result) if ai_result is not None else None,
                             source,
                         ),
                     ).fetchone()
@@ -210,11 +215,12 @@ class PostgresRepository:
                         t.updated_at,
                         COUNT(r.id)::int AS report_count,
                         latest.image_url AS latest_image_path,
-                        latest.description AS latest_description
+                        latest.description AS latest_description,
+                        latest.ai_result AS latest_ai_result
                     FROM public.tickets t
                     LEFT JOIN public.reports r ON r.ticket_id = t.id
                     LEFT JOIN LATERAL (
-                        SELECT r_latest.image_url, r_latest.description
+                        SELECT r_latest.image_url, r_latest.description, r_latest.ai_result
                         FROM public.reports r_latest
                         WHERE r_latest.ticket_id = t.id
                         ORDER BY r_latest.created_at DESC
@@ -222,7 +228,7 @@ class PostgresRepository:
                     ) latest ON true
                     WHERE (%s::text IS NULL OR t.status = %s::text)
                       AND (%s::text IS NULL OR t.priority = %s::text)
-                    GROUP BY t.id, latest.image_url, latest.description
+                    GROUP BY t.id, latest.image_url, latest.description, latest.ai_result
                     ORDER BY t.created_at DESC
                     LIMIT %s
                     """,
@@ -247,6 +253,7 @@ class PostgresRepository:
                 report_count=int(row["report_count"]),
                 latest_image_path=row["latest_image_path"],
                 latest_description=row["latest_description"],
+                latest_ai_result=row["latest_ai_result"],
             )
             for row in rows
         ]
@@ -292,11 +299,12 @@ class PostgresRepository:
                         u.updated_at,
                         COUNT(r.id)::int AS report_count,
                         latest.image_url AS latest_image_path,
-                        latest.description AS latest_description
+                        latest.description AS latest_description,
+                        latest.ai_result AS latest_ai_result
                     FROM updated u
                     LEFT JOIN public.reports r ON r.ticket_id = u.id
                     LEFT JOIN LATERAL (
-                        SELECT r_latest.image_url, r_latest.description
+                        SELECT r_latest.image_url, r_latest.description, r_latest.ai_result
                         FROM public.reports r_latest
                         WHERE r_latest.ticket_id = u.id
                         ORDER BY r_latest.created_at DESC
@@ -312,7 +320,8 @@ class PostgresRepository:
                         u.created_at,
                         u.updated_at,
                         latest.image_url,
-                        latest.description
+                        latest.description,
+                        latest.ai_result
                     """,
                     (update_status, status, update_priority, priority, ticket_id),
                 ).fetchone()
@@ -337,4 +346,5 @@ class PostgresRepository:
             report_count=int(row["report_count"]),
             latest_image_path=row["latest_image_path"],
             latest_description=row["latest_description"],
+            latest_ai_result=row["latest_ai_result"],
         )

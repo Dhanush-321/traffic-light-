@@ -62,6 +62,12 @@ const SAMPLE_TICKETS: TicketItem[] = [
     image_signed_url:
       "https://example.supabase.co/storage/v1/object/sign/reports/2026/12/fallen.jpg?token=abc",
     description: "Fallen pole blocking half the road",
+    ai_result: {
+      is_valid: true,
+      hazard_type: "fallen_pole",
+      confidence: 0.92,
+      mock: true,
+    },
   },
   {
     id: "22222222-2222-2222-2222-222222222222",
@@ -76,6 +82,7 @@ const SAMPLE_TICKETS: TicketItem[] = [
     report_count: 1,
     image_signed_url: null,
     description: null,
+    ai_result: null,
   },
   {
     id: "33333333-3333-3333-3333-333333333333",
@@ -90,6 +97,12 @@ const SAMPLE_TICKETS: TicketItem[] = [
     report_count: 1,
     image_signed_url: null,
     description: null,
+    ai_result: {
+      is_valid: true,
+      hazard_type: "lamp_out",
+      confidence: 0.45,
+      mock: false,
+    },
   },
   {
     id: "44444444-4444-4444-4444-444444444444",
@@ -104,6 +117,13 @@ const SAMPLE_TICKETS: TicketItem[] = [
     report_count: 1,
     image_signed_url: null,
     description: null,
+    ai_result: {
+      is_valid: false,
+      hazard_type: "unknown",
+      confidence: 0.0,
+      error: "gemini_timeout",
+      mock: false,
+    },
   },
 ];
 
@@ -129,12 +149,16 @@ describe("StaffDashboard", () => {
   });
 
   it("switches from Report a Fault to Staff Dashboard and shows empty key gate", async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValue(
+      jsonResponse({ status: "ok", database: "ok", mock_ai: false }, 200),
+    );
     const user = userEvent.setup();
     render(<App />);
 
     expect(
       screen.getByRole("heading", { name: /report streetlight \/ pole fault/i }),
     ).toBeInTheDocument();
+    expect(screen.queryByText(/mock ai mode active/i)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /staff dashboard/i }));
 
@@ -143,6 +167,18 @@ describe("StaffDashboard", () => {
     expect(
       screen.getByRole("button", { name: /unlock dashboard/i }),
     ).toBeInTheDocument();
+  });
+
+  it("shows Mock AI Mode banner when backend /health reports mock_ai true", async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValue(
+      jsonResponse({ status: "ok", database: "ok", mock_ai: true }, 200),
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/mock ai mode active/i)).toBeInTheDocument();
+    });
   });
 
   it("rejects an invalid staff key and does not save it to sessionStorage", async () => {
@@ -384,6 +420,44 @@ describe("StaffDashboard", () => {
     const detailPanel = screen.getByRole("region", { name: /ticket details/i });
     expect(
       within(detailPanel).getByText(/no photo available/i),
+    ).toBeInTheDocument();
+  });
+
+  it("displays AI triage confidence, validity, and Mock AI pill in detail panel", async () => {
+    const ticket = SAMPLE_TICKETS[0];
+    sessionStorage.setItem("kseb_staff_key", "valid-demo-key");
+    vi.mocked(globalThis.fetch).mockResolvedValue(jsonResponse([ticket], 200));
+
+    render(<StaffDashboard />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("region", { name: /ticket details/i }),
+      ).toBeInTheDocument();
+    });
+
+    const detailPanel = screen.getByRole("region", { name: /ticket details/i });
+    expect(within(detailPanel).getByText("Mock AI")).toBeInTheDocument();
+    expect(within(detailPanel).getByText("92%")).toBeInTheDocument();
+    expect(within(detailPanel).getByText("Valid fault photo")).toBeInTheDocument();
+  });
+
+  it("displays manual review note when AI triage returned an error", async () => {
+    const ticket = SAMPLE_TICKETS[3];
+    sessionStorage.setItem("kseb_staff_key", "valid-demo-key");
+    vi.mocked(globalThis.fetch).mockResolvedValue(jsonResponse([ticket], 200));
+
+    render(<StaffDashboard />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("region", { name: /ticket details/i }),
+      ).toBeInTheDocument();
+    });
+
+    const detailPanel = screen.getByRole("region", { name: /ticket details/i });
+    expect(
+      within(detailPanel).getByText(/ai triage unavailable/i),
     ).toBeInTheDocument();
   });
 });

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, model_validator
@@ -38,6 +38,7 @@ class TicketItem(BaseModel):
     report_count: int
     image_signed_url: str | None = None
     description: str | None = None
+    ai_result: dict[str, Any] | None = None
 
 
 class TicketUpdateRequest(BaseModel):

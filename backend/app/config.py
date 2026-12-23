@@ -21,6 +21,13 @@ class Settings(BaseSettings):
     database_url: str = ""
     staff_key: str = ""
 
+    # Gemini AI triage settings (loaded from .env)
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.8-flash"
+    mock_ai: bool = False
+    ai_confidence_threshold: float = 0.6
+    ai_timeout_seconds: float = 30.0
+
     # Storage & validation limits (demo values kept in one place)
     reports_bucket: str = "reports"
     max_upload_bytes: int = 5 * 1024 * 1024  # 5 MB

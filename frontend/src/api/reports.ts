@@ -1,11 +1,12 @@
 import { API_URL } from "../config";
+import type { HazardType, Priority, TicketStatus } from "./tickets";
 
 export interface ReportCreateResponse {
   report_id: string;
   ticket_id: string;
-  status: string;
-  hazard_type: string;
-  priority: string | null;
+  status: TicketStatus;
+  hazard_type: HazardType;
+  priority: Priority | null;
 }
 
 export interface ReportSubmissionInput {

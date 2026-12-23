@@ -13,8 +13,14 @@ if str(BACKEND_DIR) not in sys.path:
 from app.config import Settings
 from app.db.repository import CreatedReportRecord, DatabaseError, TicketRecord
 from app.db.storage import StorageError
-from app.dependencies import get_app_settings, get_repository, get_storage
+from app.dependencies import (
+    get_app_settings,
+    get_repository,
+    get_storage,
+    get_triage_client,
+)
 from app.main import create_app
+from app.triage.models import TriageOutcome
 
 TEST_STAFF_KEY = "test-staff-key-123"
 VALID_JPEG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
@@ -54,6 +60,37 @@ class FakeStorage:
         )
 
 
+class FakeTriageClient:
+    """In-memory replacement for GeminiTriageClient / MockTriageClient."""
+
+    def __init__(self) -> None:
+        self.outcome: TriageOutcome | None = TriageOutcome(
+            hazard_type="unknown",
+            priority=None,
+            status="needs_review",
+            ai_result={
+                "is_valid": False,
+                "hazard_type": "unknown",
+                "confidence": 0.0,
+                "error": "mock_default",
+                "mock": False,
+            },
+        )
+        self.raise_error = False
+
+    def classify(
+        self,
+        *,
+        image_bytes: bytes,  # noqa: ARG002
+        content_type: str,  # noqa: ARG002
+        description: str | None,  # noqa: ARG002
+    ) -> TriageOutcome:
+        if self.raise_error:
+            raise RuntimeError("Simulated unexpected triage crash")
+        assert self.outcome is not None
+        return self.outcome
+
+
 class FakeRepository:
     """In-memory replacement for PostgresRepository used by tests."""
 
@@ -80,6 +117,7 @@ class FakeRepository:
         status: str,
         priority: str | None,
         source: str,
+        ai_result: dict | None = None,
     ) -> CreatedReportRecord:
         if self.fail_create:
             raise DatabaseError("Simulated insert failure")
@@ -109,7 +147,7 @@ class FakeRepository:
                 "description": description,
                 "latitude": latitude,
                 "longitude": longitude,
-                "ai_result": None,
+                "ai_result": ai_result,
                 "source": source,
                 "created_at": now,
             }
@@ -166,6 +204,9 @@ class FakeRepository:
                     latest_description=(
                         latest_report["description"] if latest_report else None
                     ),
+                    latest_ai_result=(
+                        latest_report["ai_result"] if latest_report else None
+                    ),
                 )
             )
         return result
@@ -212,6 +253,9 @@ class FakeRepository:
                     latest_description=(
                         latest_report["description"] if latest_report else None
                     ),
+                    latest_ai_result=(
+                        latest_report["ai_result"] if latest_report else None
+                    ),
                 )
         return None
 
@@ -239,13 +283,20 @@ def fake_storage() -> FakeStorage:
 
 
 @pytest.fixture
+def fake_triage() -> FakeTriageClient:
+    return FakeTriageClient()
+
+
+@pytest.fixture
 def client(
     test_settings: Settings,
     fake_repo: FakeRepository,
     fake_storage: FakeStorage,
+    fake_triage: FakeTriageClient,
 ) -> TestClient:
     app = create_app()
     app.dependency_overrides[get_app_settings] = lambda: test_settings
     app.dependency_overrides[get_repository] = lambda: fake_repo
     app.dependency_overrides[get_storage] = lambda: fake_storage
+    app.dependency_overrides[get_triage_client] = lambda: fake_triage
     return TestClient(app)

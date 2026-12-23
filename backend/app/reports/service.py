@@ -7,6 +7,8 @@ from app.config import Settings
 from app.db.repository import DatabaseError, DatabaseRepository
 from app.db.storage import ImageStorage, StorageError
 from app.reports.models import ReportCreateResponse
+from app.triage.client import TriageClient
+from app.triage.rules import decide_triage_outcome
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +95,7 @@ async def create_report(
     description: str | None,
     repository: DatabaseRepository,
     storage: ImageStorage,
+    triage_client: TriageClient,
     settings: Settings,
 ) -> ReportCreateResponse:
     _validate_coordinates(latitude, longitude)
@@ -116,15 +119,31 @@ async def create_report(
         )
 
     try:
+        triage_outcome = triage_client.classify(
+            image_bytes=data,
+            content_type=content_type,
+            description=cleaned_description,
+        )
+    except Exception:
+        logger.exception("Unexpected AI triage failure; falling back to needs_review")
+        triage_outcome = decide_triage_outcome(
+            None,
+            confidence_threshold=settings.ai_confidence_threshold,
+            error_reason="triage_unexpected_error",
+            is_mock=settings.mock_ai,
+        )
+
+    try:
         created = repository.create_ticket_and_report(
             image_path=image_path,
             latitude=latitude,
             longitude=longitude,
             description=cleaned_description,
-            hazard_type="unknown",
-            status="needs_review",
-            priority=None,
+            hazard_type=triage_outcome.hazard_type,
+            status=triage_outcome.status,
+            priority=triage_outcome.priority,
             source="citizen",
+            ai_result=triage_outcome.ai_result,
         )
     except DatabaseError:
         logger.exception("Database insert failed after image upload; cleaning up object")

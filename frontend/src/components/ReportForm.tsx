@@ -3,6 +3,7 @@ import {
   submitReport,
   type ReportCreateResponse,
 } from "../api/reports";
+import { formatHazardType, formatStatus } from "../api/tickets";
 import {
   DEFAULT_LOCATION,
   MAX_DESCRIPTION_LENGTH,
@@ -10,6 +11,7 @@ import {
 } from "../config";
 import { LocationPickerMap } from "./LocationPickerMap";
 import { PhotoPicker } from "./PhotoPicker";
+import { PriorityBadge } from "./PriorityBadge";
 import { SafetyBanner } from "./SafetyBanner";
 
 export function ReportForm() {
@@ -99,8 +101,18 @@ export function ReportForm() {
               <dd className="mono">{submittedReport.ticket_id}</dd>
             </div>
             <div className="success-details__row">
+              <dt>Detected Hazard</dt>
+              <dd>{formatHazardType(submittedReport.hazard_type)}</dd>
+            </div>
+            <div className="success-details__row">
+              <dt>Priority</dt>
+              <dd>
+                <PriorityBadge priority={submittedReport.priority} />
+              </dd>
+            </div>
+            <div className="success-details__row">
               <dt>Status</dt>
-              <dd>Needs Review</dd>
+              <dd>{formatStatus(submittedReport.status)}</dd>
             </div>
           </dl>
 
