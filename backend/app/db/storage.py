@@ -14,6 +14,8 @@ class ImageStorage(Protocol):
 
     def delete(self, object_path: str) -> None: ...
 
+    def create_signed_url(self, *, object_path: str, expires_in: int = 3600) -> str: ...
+
 
 class SupabaseStorage:
     """Minimal Supabase Storage REST client using the apikey header."""
@@ -39,6 +41,12 @@ class SupabaseStorage:
         # sb_secret_ keys are not JWTs, so send them only in the apikey header.
         return {"apikey": self._service_key}
 
+    def _strip_bucket_prefix(self, object_path: str) -> str:
+        prefix = f"{self._bucket}/"
+        if object_path.startswith(prefix):
+            return object_path[len(prefix) :]
+        return object_path
+
     def upload(self, *, data: bytes, content_type: str, extension: str) -> str:
         self._validate_config()
         now = datetime.now(timezone.utc)
@@ -63,12 +71,7 @@ class SupabaseStorage:
 
     def delete(self, object_path: str) -> None:
         self._validate_config()
-        prefix = f"{self._bucket}/"
-        object_key = (
-            object_path[len(prefix) :]
-            if object_path.startswith(prefix)
-            else object_path
-        )
+        object_key = self._strip_bucket_prefix(object_path)
         url = f"{self._base_url}/storage/v1/object/{self._bucket}"
         try:
             with httpx.Client(timeout=self._timeout_seconds) as client:
@@ -85,3 +88,40 @@ class SupabaseStorage:
             raise StorageError(
                 f"Supabase Storage delete failed with status {response.status_code}."
             )
+
+    def create_signed_url(self, *, object_path: str, expires_in: int = 3600) -> str:
+        self._validate_config()
+        object_key = self._strip_bucket_prefix(object_path).lstrip("/")
+        url = f"{self._base_url}/storage/v1/object/sign/{self._bucket}/{object_key}"
+        try:
+            with httpx.Client(timeout=self._timeout_seconds) as client:
+                response = client.post(
+                    url,
+                    headers=self._auth_headers(),
+                    json={"expiresIn": expires_in},
+                )
+        except httpx.HTTPError as exc:
+            raise StorageError(
+                "Could not reach Supabase Storage to sign image URL."
+            ) from exc
+
+        if response.status_code >= 400:
+            raise StorageError(
+                f"Supabase Storage sign failed with status {response.status_code}."
+            )
+
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise StorageError("Invalid JSON from Supabase Storage sign endpoint.") from exc
+
+        signed_path = payload.get("signedURL") or payload.get("signedUrl")
+        if not isinstance(signed_path, str) or not signed_path.strip():
+            raise StorageError("Supabase Storage sign response missing signedURL.")
+
+        signed_path = signed_path.strip()
+        if signed_path.startswith(("http://", "https://")):
+            return signed_path
+        if signed_path.startswith("/storage/v1/"):
+            return f"{self._base_url}{signed_path}"
+        return f"{self._base_url}/storage/v1/{signed_path.lstrip('/')}"

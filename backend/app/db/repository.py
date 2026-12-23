@@ -33,6 +33,8 @@ class TicketRecord:
     created_at: datetime
     updated_at: datetime
     report_count: int
+    latest_image_path: str | None = None
+    latest_description: str | None = None
 
 
 class DatabaseRepository(Protocol):
@@ -58,6 +60,16 @@ class DatabaseRepository(Protocol):
         priority: str | None = None,
         limit: int = 100,
     ) -> list[TicketRecord]: ...
+
+    def update_ticket(
+        self,
+        *,
+        ticket_id: UUID,
+        update_status: bool,
+        status: str | None,
+        update_priority: bool,
+        priority: str | None,
+    ) -> TicketRecord | None: ...
 
 
 class PostgresRepository:
@@ -196,12 +208,21 @@ class PostgresRepository:
                         ST_X(t.location::geometry) AS longitude,
                         t.created_at,
                         t.updated_at,
-                        COUNT(r.id)::int AS report_count
+                        COUNT(r.id)::int AS report_count,
+                        latest.image_url AS latest_image_path,
+                        latest.description AS latest_description
                     FROM public.tickets t
                     LEFT JOIN public.reports r ON r.ticket_id = t.id
+                    LEFT JOIN LATERAL (
+                        SELECT r_latest.image_url, r_latest.description
+                        FROM public.reports r_latest
+                        WHERE r_latest.ticket_id = t.id
+                        ORDER BY r_latest.created_at DESC
+                        LIMIT 1
+                    ) latest ON true
                     WHERE (%s::text IS NULL OR t.status = %s::text)
                       AND (%s::text IS NULL OR t.priority = %s::text)
-                    GROUP BY t.id
+                    GROUP BY t.id, latest.image_url, latest.description
                     ORDER BY t.created_at DESC
                     LIMIT %s
                     """,
@@ -224,6 +245,96 @@ class PostgresRepository:
                 created_at=row["created_at"],
                 updated_at=row["updated_at"],
                 report_count=int(row["report_count"]),
+                latest_image_path=row["latest_image_path"],
+                latest_description=row["latest_description"],
             )
             for row in rows
         ]
+
+    def update_ticket(
+        self,
+        *,
+        ticket_id: UUID,
+        update_status: bool,
+        status: str | None,
+        update_priority: bool,
+        priority: str | None,
+    ) -> TicketRecord | None:
+        try:
+            with self._connect() as conn:
+                row = conn.execute(
+                    """
+                    WITH updated AS (
+                        UPDATE public.tickets
+                        SET
+                            status = CASE WHEN %s THEN %s::text ELSE status END,
+                            priority = CASE WHEN %s THEN %s::text ELSE priority END
+                        WHERE id = %s
+                        RETURNING
+                            id,
+                            feeder_id,
+                            hazard_type,
+                            priority,
+                            status,
+                            location,
+                            created_at,
+                            updated_at
+                    )
+                    SELECT
+                        u.id,
+                        u.feeder_id,
+                        u.hazard_type,
+                        u.priority,
+                        u.status,
+                        ST_Y(u.location::geometry) AS latitude,
+                        ST_X(u.location::geometry) AS longitude,
+                        u.created_at,
+                        u.updated_at,
+                        COUNT(r.id)::int AS report_count,
+                        latest.image_url AS latest_image_path,
+                        latest.description AS latest_description
+                    FROM updated u
+                    LEFT JOIN public.reports r ON r.ticket_id = u.id
+                    LEFT JOIN LATERAL (
+                        SELECT r_latest.image_url, r_latest.description
+                        FROM public.reports r_latest
+                        WHERE r_latest.ticket_id = u.id
+                        ORDER BY r_latest.created_at DESC
+                        LIMIT 1
+                    ) latest ON true
+                    GROUP BY
+                        u.id,
+                        u.feeder_id,
+                        u.hazard_type,
+                        u.priority,
+                        u.status,
+                        u.location,
+                        u.created_at,
+                        u.updated_at,
+                        latest.image_url,
+                        latest.description
+                    """,
+                    (update_status, status, update_priority, priority, ticket_id),
+                ).fetchone()
+        except DatabaseError:
+            raise
+        except psycopg.Error as exc:
+            raise DatabaseError("Failed to update ticket.") from exc
+
+        if row is None:
+            return None
+
+        return TicketRecord(
+            id=row["id"],
+            feeder_id=row["feeder_id"],
+            hazard_type=row["hazard_type"],
+            priority=row["priority"],
+            status=row["status"],
+            latitude=float(row["latitude"]),
+            longitude=float(row["longitude"]),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            report_count=int(row["report_count"]),
+            latest_image_path=row["latest_image_path"],
+            latest_description=row["latest_description"],
+        )

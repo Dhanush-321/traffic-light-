@@ -32,6 +32,7 @@ class FakeStorage:
         self.files: dict[str, bytes] = {}
         self.deleted_paths: list[str] = []
         self.fail_upload = False
+        self.fail_sign = False
 
     def upload(self, *, data: bytes, content_type: str, extension: str) -> str:
         if self.fail_upload:
@@ -44,6 +45,14 @@ class FakeStorage:
         self.deleted_paths.append(object_path)
         self.files.pop(object_path, None)
 
+    def create_signed_url(self, *, object_path: str, expires_in: int = 3600) -> str:
+        if self.fail_sign:
+            raise StorageError("Simulated signing failure")
+        return (
+            f"https://supabase.invalid/storage/v1/object/sign/"
+            f"{object_path}?token=mock&expires={expires_in}"
+        )
+
 
 class FakeRepository:
     """In-memory replacement for PostgresRepository used by tests."""
@@ -54,6 +63,7 @@ class FakeRepository:
         self.fail_health = False
         self.fail_create = False
         self.fail_list = False
+        self.fail_update = False
 
     def check_health(self) -> None:
         if self.fail_health:
@@ -132,7 +142,12 @@ class FakeRepository:
         matched.sort(key=lambda t: t["created_at"], reverse=True)
         result: list[TicketRecord] = []
         for t in matched[:limit]:
-            report_count = sum(1 for r in self.reports if r["ticket_id"] == t["id"])
+            ticket_reports = sorted(
+                (r for r in self.reports if r["ticket_id"] == t["id"]),
+                key=lambda r: r["created_at"],
+                reverse=True,
+            )
+            latest_report = ticket_reports[0] if ticket_reports else None
             result.append(
                 TicketRecord(
                     id=UUID(str(t["id"])),
@@ -144,10 +159,61 @@ class FakeRepository:
                     longitude=t["longitude"],
                     created_at=t["created_at"],
                     updated_at=t["updated_at"],
-                    report_count=report_count,
+                    report_count=len(ticket_reports),
+                    latest_image_path=(
+                        latest_report["image_url"] if latest_report else None
+                    ),
+                    latest_description=(
+                        latest_report["description"] if latest_report else None
+                    ),
                 )
             )
         return result
+
+    def update_ticket(
+        self,
+        *,
+        ticket_id: UUID,
+        update_status: bool,
+        status: str | None,
+        update_priority: bool,
+        priority: str | None,
+    ) -> TicketRecord | None:
+        if self.fail_update:
+            raise DatabaseError("Simulated update failure")
+
+        for t in self.tickets:
+            if UUID(str(t["id"])) == ticket_id:
+                if update_status:
+                    t["status"] = status
+                if update_priority:
+                    t["priority"] = priority
+                t["updated_at"] = datetime.now(timezone.utc)
+                ticket_reports = sorted(
+                    (r for r in self.reports if r["ticket_id"] == t["id"]),
+                    key=lambda r: r["created_at"],
+                    reverse=True,
+                )
+                latest_report = ticket_reports[0] if ticket_reports else None
+                return TicketRecord(
+                    id=UUID(str(t["id"])),
+                    feeder_id=t["feeder_id"],
+                    hazard_type=t["hazard_type"],
+                    priority=t["priority"],
+                    status=t["status"],
+                    latitude=t["latitude"],
+                    longitude=t["longitude"],
+                    created_at=t["created_at"],
+                    updated_at=t["updated_at"],
+                    report_count=len(ticket_reports),
+                    latest_image_path=(
+                        latest_report["image_url"] if latest_report else None
+                    ),
+                    latest_description=(
+                        latest_report["description"] if latest_report else None
+                    ),
+                )
+        return None
 
 
 @pytest.fixture

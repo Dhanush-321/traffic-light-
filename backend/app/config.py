@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     allowed_image_types: tuple[str, ...] = ("image/jpeg", "image/png")
     max_description_length: int = 1000
     storage_timeout_seconds: float = 15.0
+    signed_url_expires_seconds: int = 3600  # 1 hour
     db_connect_timeout_seconds: int = 10
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 

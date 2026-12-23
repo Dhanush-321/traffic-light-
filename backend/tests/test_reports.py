@@ -208,3 +208,47 @@ def test_supabase_storage_sends_sb_secret_only_in_apikey_header(
     assert delete_req.headers["apikey"] == "sb_secret_dummy_value"
     assert "authorization" not in {k.lower() for k in delete_req.headers}
     assert delete_req.url.path == "/storage/v1/object/reports"
+
+
+def test_supabase_storage_create_signed_url_sends_apikey_and_normalizes_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            200,
+            json={"signedURL": "/object/sign/reports/2026/12/sample.jpg?token=abc"},
+        )
+
+    transport = httpx.MockTransport(handler)
+    real_client = httpx.Client
+
+    def mocked_client(*args, **kwargs) -> httpx.Client:
+        kwargs["transport"] = transport
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", mocked_client)
+
+    storage = SupabaseStorage(
+        supabase_url="https://example.supabase.co",
+        service_key="sb_secret_dummy_value",
+        bucket="reports",
+    )
+    signed_url = storage.create_signed_url(
+        object_path="reports/2026/12/sample.jpg",
+        expires_in=3600,
+    )
+
+    assert len(captured) == 1
+    req = captured[0]
+    assert req.method == "POST"
+    assert req.url.path == "/storage/v1/object/sign/reports/2026/12/sample.jpg"
+    assert req.headers["apikey"] == "sb_secret_dummy_value"
+    assert "authorization" not in {k.lower() for k in req.headers}
+    assert req.read() == b'{"expiresIn":3600}'
+    assert (
+        signed_url
+        == "https://example.supabase.co/storage/v1/object/sign/reports/2026/12/sample.jpg?token=abc"
+    )

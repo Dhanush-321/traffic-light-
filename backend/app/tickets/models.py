@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 HazardType = Literal[
     "fallen_pole",
@@ -36,3 +36,18 @@ class TicketItem(BaseModel):
     created_at: datetime
     updated_at: datetime
     report_count: int
+    image_signed_url: str | None = None
+    description: str | None = None
+
+
+class TicketUpdateRequest(BaseModel):
+    status: TicketStatus | None = None
+    priority: Priority | None = None
+
+    @model_validator(mode="after")
+    def validate_fields(self) -> "TicketUpdateRequest":
+        if not self.model_fields_set:
+            raise ValueError("Provide at least one field to update: status or priority.")
+        if "status" in self.model_fields_set and self.status is None:
+            raise ValueError("status cannot be null.")
+        return self
