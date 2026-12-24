@@ -11,3 +11,5 @@ class ReportCreateResponse(BaseModel):
     status: TicketStatus
     hazard_type: HazardType
     priority: Priority | None
+    is_duplicate: bool = False
+    report_count: int = 1

@@ -1,5 +1,6 @@
+import math
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -10,6 +11,11 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.clustering.rules import (
+    ACTIVE_EXCLUDED_STATUSES,
+    choose_escalated_hazard,
+    choose_escalated_priority,
+)
 from app.config import Settings
 from app.db.repository import CreatedReportRecord, DatabaseError, TicketRecord
 from app.db.storage import StorageError
@@ -91,6 +97,24 @@ class FakeTriageClient:
         return self.outcome
 
 
+def _haversine_meters(
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float,
+) -> float:
+    earth_radius = 6_371_000.0
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    delta_phi = math.radians(lat2 - lat1)
+    delta_lambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(delta_phi / 2.0) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2.0) ** 2
+    )
+    return 2.0 * earth_radius * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+
+
 class FakeRepository:
     """In-memory replacement for PostgresRepository used by tests."""
 
@@ -118,27 +142,71 @@ class FakeRepository:
         priority: str | None,
         source: str,
         ai_result: dict | None = None,
+        duplicate_radius_meters: float = 50.0,
+        duplicate_window_hours: int = 24,
     ) -> CreatedReportRecord:
         if self.fail_create:
             raise DatabaseError("Simulated insert failure")
 
         now = datetime.now(timezone.utc)
-        ticket_id = uuid4()
-        report_id = uuid4()
+        cutoff = now - timedelta(hours=duplicate_window_hours)
 
-        self.tickets.append(
-            {
-                "id": ticket_id,
-                "feeder_id": None,
-                "hazard_type": hazard_type,
-                "priority": priority,
-                "status": status,
-                "latitude": latitude,
-                "longitude": longitude,
-                "created_at": now,
-                "updated_at": now,
-            }
-        )
+        candidates: list[tuple[float, float, dict]] = []
+        for t in self.tickets:
+            if t["status"] in ACTIVE_EXCLUDED_STATUSES:
+                continue
+            if t["created_at"] < cutoff:
+                continue
+            distance = _haversine_meters(
+                t["latitude"],
+                t["longitude"],
+                latitude,
+                longitude,
+            )
+            if distance <= duplicate_radius_meters:
+                candidates.append((distance, -t["created_at"].timestamp(), t))
+
+        report_id = uuid4()
+        if candidates:
+            candidates.sort(key=lambda item: (item[0], item[1]))
+            matched = candidates[0][2]
+            existing_priority = matched["priority"]
+            matched["priority"] = choose_escalated_priority(
+                existing_priority,
+                priority,
+            )
+            matched["hazard_type"] = choose_escalated_hazard(
+                existing_priority=existing_priority,
+                existing_hazard=matched["hazard_type"],
+                incoming_priority=priority,
+                incoming_hazard=hazard_type,
+            )
+            matched["updated_at"] = now
+            ticket_id = matched["id"]
+            ticket_status = matched["status"]
+            ticket_hazard = matched["hazard_type"]
+            ticket_priority = matched["priority"]
+            is_duplicate = True
+        else:
+            ticket_id = uuid4()
+            ticket_status = status
+            ticket_hazard = hazard_type
+            ticket_priority = priority
+            is_duplicate = False
+            self.tickets.append(
+                {
+                    "id": ticket_id,
+                    "feeder_id": None,
+                    "hazard_type": hazard_type,
+                    "priority": priority,
+                    "status": status,
+                    "latitude": latitude,
+                    "longitude": longitude,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            )
+
         self.reports.append(
             {
                 "id": report_id,
@@ -152,13 +220,16 @@ class FakeRepository:
                 "created_at": now,
             }
         )
+        report_count = sum(1 for r in self.reports if r["ticket_id"] == ticket_id)
         return CreatedReportRecord(
             report_id=report_id,
             ticket_id=ticket_id,
-            status=status,
-            hazard_type=hazard_type,
-            priority=priority,
+            status=ticket_status,
+            hazard_type=ticket_hazard,
+            priority=ticket_priority,
             image_url=image_path,
+            is_duplicate=is_duplicate,
+            report_count=report_count,
         )
 
     def list_tickets(

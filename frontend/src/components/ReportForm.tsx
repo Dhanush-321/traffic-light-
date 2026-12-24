@@ -76,6 +76,7 @@ export function ReportForm() {
   };
 
   if (submittedReport) {
+    const isMerged = Boolean(submittedReport.is_duplicate);
     return (
       <div className="page-shell">
         <header className="page-header">
@@ -89,10 +90,18 @@ export function ReportForm() {
           role="status"
           aria-live="polite"
         >
-          <p className="success-card__badge">Submitted</p>
-          <h2 className="success-card__title">Report received</h2>
+          <p
+            className={`success-card__badge ${isMerged ? "success-card__badge--merged" : ""}`}
+          >
+            {isMerged ? "Merged with Existing Ticket" : "Submitted"}
+          </p>
+          <h2 className="success-card__title">
+            {isMerged ? "Added to existing active ticket" : "Report received"}
+          </h2>
           <p className="success-card__text">
-            Thank you. Your report has been logged for KSEB section staff review.
+            {isMerged
+              ? "A fault at this location is already being tracked. Your report has been added and counted to help KSEB prioritise it."
+              : "Thank you. Your report has been logged for KSEB section staff review."}
           </p>
 
           <dl className="success-details">
@@ -114,6 +123,12 @@ export function ReportForm() {
               <dt>Status</dt>
               <dd>{formatStatus(submittedReport.status)}</dd>
             </div>
+            {isMerged && (
+              <div className="success-details__row">
+                <dt>Reports Logged</dt>
+                <dd>{submittedReport.report_count}</dd>
+              </div>
+            )}
           </dl>
 
           <button

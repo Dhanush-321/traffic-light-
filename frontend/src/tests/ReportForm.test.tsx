@@ -230,6 +230,8 @@ describe("ReportForm", () => {
           status: "needs_review",
           hazard_type: "unknown",
           priority: null,
+          is_duplicate: false,
+          report_count: 1,
         }),
         { status: 201, headers: { "Content-Type": "application/json" } },
       ),
@@ -283,5 +285,40 @@ describe("ReportForm", () => {
         /could not reach the server/i,
       );
     });
+  });
+
+  it("shows duplicate-merged confirmation message and report count when is_duplicate is true", async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          report_id: "rep-5555",
+          ticket_id: "tkt-existing-777",
+          status: "reported",
+          hazard_type: "fallen_pole",
+          priority: "P1",
+          is_duplicate: true,
+          report_count: 3,
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const user = userEvent.setup();
+    render(<ReportForm />);
+
+    await user.upload(
+      screen.getByLabelText(/photo of the fault/i),
+      createMockJpegFile(),
+    );
+    await user.click(screen.getByRole("button", { name: /submit report/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/added to existing active ticket/i),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText("tkt-existing-777")).toBeInTheDocument();
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.getByText(/p1 — critical/i)).toBeInTheDocument();
   });
 });

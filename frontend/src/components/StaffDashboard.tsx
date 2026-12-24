@@ -382,9 +382,12 @@ export function StaffDashboard() {
                         <span className="mono">
                           {ticket.id.slice(0, 8)}
                         </span>
-                        <span>
+                        <span
+                          className={`report-count-badge ${ticket.report_count > 1 ? "report-count-badge--merged" : ""}`}
+                        >
                           {ticket.report_count} report
                           {ticket.report_count === 1 ? "" : "s"}
+                          {ticket.report_count > 1 ? " · Merged" : ""}
                         </span>
                       </p>
 

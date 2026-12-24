@@ -7,6 +7,11 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from app.clustering.rules import (
+    choose_escalated_hazard,
+    choose_escalated_priority,
+)
+
 
 class DatabaseError(Exception):
     """Raised when a database operation fails."""
@@ -20,6 +25,8 @@ class CreatedReportRecord:
     hazard_type: str
     priority: str | None
     image_url: str
+    is_duplicate: bool = False
+    report_count: int = 1
 
 
 @dataclass(frozen=True)
@@ -54,6 +61,8 @@ class DatabaseRepository(Protocol):
         priority: str | None,
         source: str,
         ai_result: dict[str, Any] | None = None,
+        duplicate_radius_meters: float = 50.0,
+        duplicate_window_hours: int = 24,
     ) -> CreatedReportRecord: ...
 
     def list_tickets(
@@ -119,32 +128,92 @@ class PostgresRepository:
         priority: str | None,
         source: str,
         ai_result: dict[str, Any] | None = None,
+        duplicate_radius_meters: float = 50.0,
+        duplicate_window_hours: int = 24,
     ) -> CreatedReportRecord:
         try:
             with self._connect() as conn:
                 with conn.transaction():
-                    ticket_row = conn.execute(
+                    existing_row = conn.execute(
                         """
-                        INSERT INTO public.tickets (
-                            feeder_id,
-                            hazard_type,
-                            priority,
-                            status,
-                            location
-                        )
-                        VALUES (
-                            NULL,
-                            %s,
-                            %s,
-                            %s,
+                        SELECT id, hazard_type, priority, status
+                        FROM public.tickets
+                        WHERE status NOT IN ('restored', 'rejected')
+                          AND created_at >= now() - make_interval(hours => %s)
+                          AND ST_DWithin(
+                                location,
+                                ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+                                %s
+                              )
+                        ORDER BY
+                          ST_Distance(
+                            location,
                             ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
-                        )
-                        RETURNING id, hazard_type, priority, status
+                          ) ASC,
+                          created_at DESC
+                        LIMIT 1
+                        FOR UPDATE
                         """,
-                        (hazard_type, priority, status, longitude, latitude),
+                        (
+                            duplicate_window_hours,
+                            longitude,
+                            latitude,
+                            duplicate_radius_meters,
+                            longitude,
+                            latitude,
+                        ),
                     ).fetchone()
-                    if ticket_row is None:
-                        raise DatabaseError("Ticket insert returned no row.")
+
+                    if existing_row is not None:
+                        merged_priority = choose_escalated_priority(
+                            existing_row["priority"],
+                            priority,
+                        )
+                        merged_hazard = choose_escalated_hazard(
+                            existing_priority=existing_row["priority"],
+                            existing_hazard=existing_row["hazard_type"],
+                            incoming_priority=priority,
+                            incoming_hazard=hazard_type,
+                        )
+                        ticket_row = conn.execute(
+                            """
+                            UPDATE public.tickets
+                            SET
+                                priority = %s::text,
+                                hazard_type = %s,
+                                updated_at = now()
+                            WHERE id = %s
+                            RETURNING id, hazard_type, priority, status
+                            """,
+                            (merged_priority, merged_hazard, existing_row["id"]),
+                        ).fetchone()
+                        if ticket_row is None:
+                            raise DatabaseError("Duplicate ticket update returned no row.")
+                        is_duplicate = True
+                    else:
+                        ticket_row = conn.execute(
+                            """
+                            INSERT INTO public.tickets (
+                                feeder_id,
+                                hazard_type,
+                                priority,
+                                status,
+                                location
+                            )
+                            VALUES (
+                                NULL,
+                                %s,
+                                %s,
+                                %s,
+                                ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography
+                            )
+                            RETURNING id, hazard_type, priority, status
+                            """,
+                            (hazard_type, priority, status, longitude, latitude),
+                        ).fetchone()
+                        if ticket_row is None:
+                            raise DatabaseError("Ticket insert returned no row.")
+                        is_duplicate = False
 
                     report_row = conn.execute(
                         """
@@ -179,6 +248,19 @@ class PostgresRepository:
                     if report_row is None:
                         raise DatabaseError("Report insert returned no row.")
 
+                    if is_duplicate:
+                        count_row = conn.execute(
+                            """
+                            SELECT COUNT(*)::int AS report_count
+                            FROM public.reports
+                            WHERE ticket_id = %s
+                            """,
+                            (ticket_row["id"],),
+                        ).fetchone()
+                        report_count = int(count_row["report_count"]) if count_row else 1
+                    else:
+                        report_count = 1
+
             return CreatedReportRecord(
                 report_id=report_row["id"],
                 ticket_id=ticket_row["id"],
@@ -186,6 +268,8 @@ class PostgresRepository:
                 hazard_type=ticket_row["hazard_type"],
                 priority=ticket_row["priority"],
                 image_url=report_row["image_url"],
+                is_duplicate=is_duplicate,
+                report_count=report_count,
             )
         except DatabaseError:
             raise

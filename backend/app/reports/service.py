@@ -144,6 +144,8 @@ async def create_report(
             priority=triage_outcome.priority,
             source="citizen",
             ai_result=triage_outcome.ai_result,
+            duplicate_radius_meters=settings.duplicate_radius_meters,
+            duplicate_window_hours=settings.duplicate_window_hours,
         )
     except DatabaseError:
         logger.exception("Database insert failed after image upload; cleaning up object")
@@ -162,4 +164,6 @@ async def create_report(
         status=created.status,  # type: ignore[arg-type]
         hazard_type=created.hazard_type,  # type: ignore[arg-type]
         priority=created.priority,  # type: ignore[arg-type]
+        is_duplicate=created.is_duplicate,
+        report_count=created.report_count,
     )

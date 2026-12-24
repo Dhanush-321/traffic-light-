@@ -42,7 +42,7 @@ Staff endpoints require an `X-Staff-Key` header. GET endpoints for tickets and c
 4. Set priority in backend code from hazard_type (see prd.md).
 5. If the call fails, confidence is below 0.6 or the photo looks invalid, set `needs_review`. Staff decide; nothing is deleted.
 6. Assign the feeder of the nearest pole within 50 m, else leave it empty.
-7. Merge with an open ticket of the same hazard_type within 20 m.
+7. Merge with an active ticket (status not in restored/rejected) within 50 m and 24 hours; attach the new report and escalate priority if the new report is higher severity (P1 > P2 > P3 > null; never downgrade).
 8. If 3 or more open `lamp_out` tickets on one feeder were created within 30 minutes, create a P2 cluster.
 
 The distances, times and thresholds are demo values. Keep them in one config file.

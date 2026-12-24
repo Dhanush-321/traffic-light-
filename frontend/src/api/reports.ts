@@ -7,6 +7,8 @@ export interface ReportCreateResponse {
   status: TicketStatus;
   hazard_type: HazardType;
   priority: Priority | null;
+  is_duplicate: boolean;
+  report_count: number;
 }
 
 export interface ReportSubmissionInput {

@@ -188,7 +188,15 @@ export function TicketDetailPanel({
         </div>
         <div className="detail-grid__item">
           <dt>Reports</dt>
-          <dd>{ticket.report_count}</dd>
+          <dd>
+            <span
+              className={`report-count-badge ${ticket.report_count > 1 ? "report-count-badge--merged" : ""}`}
+            >
+              {ticket.report_count} report
+              {ticket.report_count === 1 ? "" : "s"}
+              {ticket.report_count > 1 ? " · Merged" : ""}
+            </span>
+          </dd>
         </div>
         <div className="detail-grid__item">
           <dt>Coordinates</dt>

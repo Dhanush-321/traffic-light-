@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     ai_confidence_threshold: float = 0.6
     ai_timeout_seconds: float = 30.0
 
+    # Duplicate detection thresholds (demo values kept in one place)
+    duplicate_radius_meters: float = 50.0
+    duplicate_window_hours: int = 24
+
     # Storage & validation limits (demo values kept in one place)
     reports_bucket: str = "reports"
     max_upload_bytes: int = 5 * 1024 * 1024  # 5 MB

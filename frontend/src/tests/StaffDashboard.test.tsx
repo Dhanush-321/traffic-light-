@@ -440,6 +440,13 @@ describe("StaffDashboard", () => {
     expect(within(detailPanel).getByText("Mock AI")).toBeInTheDocument();
     expect(within(detailPanel).getByText("92%")).toBeInTheDocument();
     expect(within(detailPanel).getByText("Valid fault photo")).toBeInTheDocument();
+    expect(
+      within(detailPanel).getByText("2 reports · Merged"),
+    ).toBeInTheDocument();
+    const ticketList = screen.getByRole("list");
+    expect(
+      within(ticketList).getByText("2 reports · Merged"),
+    ).toBeInTheDocument();
   });
 
   it("displays manual review note when AI triage returned an error", async () => {
