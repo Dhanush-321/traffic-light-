@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { fetchClusters, type OutageClusterItem } from "../api/clusters";
 import {
   TICKET_PRIORITIES,
@@ -56,7 +56,12 @@ function clearStoredKey(): void {
   }
 }
 
-export function StaffDashboard() {
+interface StaffDashboardProps {
+  focusSection?: "map" | "clusters";
+}
+
+export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
+  const alertsRef = useRef<HTMLElement | null>(null);
   const [staffKey, setStaffKey] = useState<string | null>(() => getStoredKey());
   const [keyInput, setKeyInput] = useState("");
   const [showKey, setShowKey] = useState(false);
@@ -148,6 +153,15 @@ export function StaffDashboard() {
     void loadTickets(staffKey, statusFilter, priorityFilter);
   }, [staffKey, statusFilter, priorityFilter, loadTickets]);
 
+  useEffect(() => {
+    if (focusSection === "clusters" && clusters.length > 0) {
+      alertsRef.current?.scrollIntoView?.({
+        behavior: "smooth",
+        block: "nearest",
+      });
+    }
+  }, [focusSection, clusters.length]);
+
   const handleUnlock = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedKey = keyInput.trim();
@@ -236,7 +250,7 @@ export function StaffDashboard() {
     return (
       <div className="page-shell">
         <header className="page-header">
-          <h1 className="page-title">KSEB Staff Dashboard</h1>
+          <h1 className="page-title">Operations Dashboard</h1>
           <p className="page-subtitle">
             Enter your section staff key to review tickets and update priorities.
           </p>
@@ -298,7 +312,7 @@ export function StaffDashboard() {
     <div className="dashboard-shell">
       <header className="dashboard-header">
         <div>
-          <h1 className="page-title">KSEB Staff Dashboard</h1>
+          <h1 className="page-title">Operations Dashboard</h1>
           <p className="page-subtitle">
             {tickets.length} ticket{tickets.length === 1 ? "" : "s"} shown
           </p>
@@ -377,6 +391,7 @@ export function StaffDashboard() {
 
       {clusters.length > 0 && (
         <section
+          ref={alertsRef}
           className="card cluster-alerts"
           role="region"
           aria-label="Outage cluster alerts"

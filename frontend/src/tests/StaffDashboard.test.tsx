@@ -157,20 +157,39 @@ describe("StaffDashboard", () => {
     });
   });
 
-  it("switches from Report a Fault to Staff Dashboard and shows empty key gate", async () => {
+  it("renders PoleWatch hero landing, academic disclaimers, and switches views", async () => {
     vi.mocked(globalThis.fetch).mockResolvedValue(
       jsonResponse({ status: "ok", database: "ok", mock_ai: false }, 200),
     );
     const user = userEvent.setup();
     render(<App />);
 
+    expect(screen.getByText("POLEWATCH")).toBeInTheDocument();
+    expect(
+      screen.getByText(/academic research prototype/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/not an official kseb website/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: /grid hazards made simple/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByLabelText(/interactive wireframe utility pole/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/mock ai mode active/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /report a hazard/i }));
     expect(
       screen.getByRole("heading", { name: /report streetlight \/ pole fault/i }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/mock ai mode active/i)).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /staff dashboard/i }));
+    await user.click(screen.getByRole("button", { name: /simulator hub/i }));
+    expect(
+      screen.getByRole("heading", { name: /simulator hub/i }),
+    ).toBeInTheDocument();
 
+    await user.click(screen.getByRole("button", { name: /^staff login$/i }));
     const keyInput = screen.getByLabelText(/staff key/i);
     expect(keyInput).toHaveValue("");
     expect(
