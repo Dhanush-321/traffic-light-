@@ -87,6 +87,8 @@ def update_ticket(
     signed_url_expires_seconds: int,
     ticket_id: UUID,
     payload: TicketUpdateRequest,
+    cluster_min_lamps: int = 3,
+    cluster_window_minutes: int = 30,
 ) -> TicketItem:
     update_status = "status" in payload.model_fields_set
     update_priority = "priority" in payload.model_fields_set
@@ -98,6 +100,8 @@ def update_ticket(
             status=payload.status,
             update_priority=update_priority,
             priority=payload.priority,
+            cluster_min_lamps=cluster_min_lamps,
+            cluster_window_minutes=cluster_window_minutes,
         )
     except DatabaseError:
         logger.exception("Failed to update ticket %s", ticket_id)

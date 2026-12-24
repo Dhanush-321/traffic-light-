@@ -1,5 +1,6 @@
+import { useEffect } from "react";
 import "leaflet/dist/leaflet.css";
-import { CircleMarker, MapContainer, Popup, TileLayer } from "react-leaflet";
+import { CircleMarker, MapContainer, Popup, TileLayer, useMap } from "react-leaflet";
 import {
   formatHazardType,
   formatStatus,
@@ -8,10 +9,19 @@ import {
 import { DEFAULT_LOCATION } from "../config";
 import { getPriorityDisplay, PriorityBadge } from "./PriorityBadge";
 
+export interface MapFocusTarget {
+  latitude: number;
+  longitude: number;
+  zoom?: number;
+  key: number;
+}
+
 interface StaffTicketMapProps {
   tickets: TicketItem[];
   selectedTicketId: string | null;
   onSelectTicket: (ticketId: string) => void;
+  focusTarget?: MapFocusTarget | null;
+  highlightedTicketIds?: string[];
 }
 
 const LEGEND_ITEMS = [
@@ -21,11 +31,30 @@ const LEGEND_ITEMS = [
   { key: "none", color: "#64748b", border: "#334155", label: "Unassigned / Needs Review (Grey)" },
 ] as const;
 
+function MapFocusUpdater({ focusTarget }: { focusTarget?: MapFocusTarget | null }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    map.setView(
+      [focusTarget.latitude, focusTarget.longitude],
+      focusTarget.zoom ?? 16,
+      { animate: true },
+    );
+  }, [focusTarget, map]);
+
+  return null;
+}
+
 export function StaffTicketMap({
   tickets,
   selectedTicketId,
   onSelectTicket,
+  focusTarget = null,
+  highlightedTicketIds = [],
 }: StaffTicketMapProps) {
+  const highlightedSet = new Set(highlightedTicketIds);
+
   return (
     <section className="card map-card" aria-label="Ticket map">
       <div className="map-legend" aria-label="Priority map legend">
@@ -55,20 +84,22 @@ export function StaffTicketMap({
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
+          <MapFocusUpdater focusTarget={focusTarget} />
 
           {tickets.map((ticket) => {
             const display = getPriorityDisplay(ticket.priority);
             const isSelected = ticket.id === selectedTicketId;
+            const isClusterHighlighted = highlightedSet.has(ticket.id);
             return (
               <CircleMarker
                 key={ticket.id}
                 center={[ticket.latitude, ticket.longitude]}
-                radius={isSelected ? 12 : 9}
+                radius={isSelected ? 12 : isClusterHighlighted ? 11 : 9}
                 pathOptions={{
-                  color: display.borderColor,
+                  color: isClusterHighlighted ? "#c2410c" : display.borderColor,
                   fillColor: display.color,
-                  fillOpacity: 0.85,
-                  weight: isSelected ? 4 : 2,
+                  fillOpacity: isClusterHighlighted ? 0.95 : 0.85,
+                  weight: isSelected || isClusterHighlighted ? 4 : 2,
                 }}
                 eventHandlers={{
                   click: () => onSelectTicket(ticket.id),

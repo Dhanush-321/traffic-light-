@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     duplicate_radius_meters: float = 50.0
     duplicate_window_hours: int = 24
 
+    # Feeder assignment & outage clustering thresholds (demo values kept in one place)
+    feeder_match_radius_meters: float = 50.0
+    cluster_min_lamps: int = 3
+    cluster_window_minutes: int = 30
+
     # Storage & validation limits (demo values kept in one place)
     reports_bucket: str = "reports"
     max_upload_bytes: int = 5 * 1024 * 1024  # 5 MB

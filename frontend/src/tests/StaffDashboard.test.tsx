@@ -3,6 +3,10 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+const mapMocks = vi.hoisted(() => ({
+  setView: vi.fn(),
+}));
+
 vi.mock("leaflet/dist/leaflet.css", () => ({}));
 vi.mock("leaflet/dist/images/marker-icon.png", () => ({ default: "marker-icon.png" }));
 vi.mock("leaflet/dist/images/marker-icon-2x.png", () => ({ default: "marker-icon-2x.png" }));
@@ -20,7 +24,7 @@ vi.mock("react-leaflet", () => ({
   ),
   TileLayer: () => null,
   Marker: () => null,
-  useMap: () => ({ setView: vi.fn(), getZoom: () => 16 }),
+  useMap: () => ({ setView: mapMocks.setView, getZoom: () => 16 }),
   useMapEvents: () => null,
   CircleMarker: ({
     children,
@@ -136,6 +140,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 describe("StaffDashboard", () => {
   beforeEach(() => {
+    mapMocks.setView.mockReset();
     sessionStorage.clear();
     vi.stubGlobal("fetch", vi.fn());
     Object.defineProperty(navigator, "geolocation", {
@@ -239,10 +244,16 @@ describe("StaffDashboard", () => {
   it("filters tickets by status and priority and displays empty state", async () => {
     sessionStorage.setItem("kseb_staff_key", "valid-demo-key");
     const fetchMock = vi.mocked(globalThis.fetch);
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse(SAMPLE_TICKETS, 200))
-      .mockResolvedValueOnce(jsonResponse([], 200))
-      .mockResolvedValueOnce(jsonResponse([], 200));
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/clusters")) {
+        return jsonResponse([], 200);
+      }
+      if (url.includes("status=verified")) {
+        return jsonResponse([], 200);
+      }
+      return jsonResponse(SAMPLE_TICKETS, 200);
+    });
 
     const user = userEvent.setup();
     render(<StaffDashboard />);
@@ -286,10 +297,13 @@ describe("StaffDashboard", () => {
     const unassignedTicket = SAMPLE_TICKETS[3];
     sessionStorage.setItem("kseb_staff_key", "valid-demo-key");
     const fetchMock = vi.mocked(globalThis.fetch);
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse([unassignedTicket], 200))
-      .mockResolvedValueOnce(
-        jsonResponse(
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/clusters")) {
+        return jsonResponse([], 200);
+      }
+      if (init?.method === "PATCH") {
+        return jsonResponse(
           {
             ...unassignedTicket,
             status: "verified",
@@ -297,8 +311,10 @@ describe("StaffDashboard", () => {
             updated_at: "2026-12-23T11:00:00Z",
           },
           200,
-        ),
-      );
+        );
+      }
+      return jsonResponse([unassignedTicket], 200);
+    });
 
     const user = userEvent.setup();
     render(<StaffDashboard />);
@@ -354,11 +370,16 @@ describe("StaffDashboard", () => {
     const ticket = SAMPLE_TICKETS[0];
     sessionStorage.setItem("kseb_staff_key", "valid-demo-key");
     const fetchMock = vi.mocked(globalThis.fetch);
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse([ticket], 200))
-      .mockResolvedValueOnce(
-        jsonResponse({ detail: "Could not update ticket." }, 500),
-      );
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/clusters")) {
+        return jsonResponse([], 200);
+      }
+      if (init?.method === "PATCH") {
+        return jsonResponse({ detail: "Could not update ticket." }, 500);
+      }
+      return jsonResponse([ticket], 200);
+    });
 
     const user = userEvent.setup();
     render(<StaffDashboard />);
@@ -465,6 +486,77 @@ describe("StaffDashboard", () => {
     const detailPanel = screen.getByRole("region", { name: /ticket details/i });
     expect(
       within(detailPanel).getByText(/ai triage unavailable/i),
+    ).toBeInTheDocument();
+  });
+
+  it("renders Outage Cluster Alerts and focuses the map when clicked", async () => {
+    sessionStorage.setItem("kseb_staff_key", "valid-demo-key");
+    const clusterAlert = {
+      cluster_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      feeder_id: "FDR-KNR-01",
+      feeder_name: "Kannur Town Feeder 1 (sample)",
+      section: "Kannur (sample data)",
+      priority: "P2",
+      ticket_count: 3,
+      window_start: "2026-12-23T10:00:00Z",
+      window_end: "2026-12-23T10:15:00Z",
+      center_latitude: 11.8752,
+      center_longitude: 75.3704,
+      ticket_ids: [SAMPLE_TICKETS[1].id, SAMPLE_TICKETS[2].id],
+      coordinates: [
+        {
+          ticket_id: SAMPLE_TICKETS[1].id,
+          latitude: SAMPLE_TICKETS[1].latitude,
+          longitude: SAMPLE_TICKETS[1].longitude,
+        },
+        {
+          ticket_id: SAMPLE_TICKETS[2].id,
+          latitude: SAMPLE_TICKETS[2].latitude,
+          longitude: SAMPLE_TICKETS[2].longitude,
+        },
+      ],
+    };
+
+    vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/clusters")) {
+        return jsonResponse([clusterAlert], 200);
+      }
+      return jsonResponse(SAMPLE_TICKETS, 200);
+    });
+
+    const user = userEvent.setup();
+    render(<StaffDashboard />);
+
+    const alertsRegion = await screen.findByRole("region", {
+      name: /outage cluster alerts/i,
+    });
+    expect(
+      within(alertsRegion).getByText(/kannur town feeder 1 \(sample\)/i),
+    ).toBeInTheDocument();
+    expect(within(alertsRegion).getByText(/FDR-KNR-01/)).toBeInTheDocument();
+    expect(
+      within(alertsRegion).getByText(/3 active lamp_out tickets/i),
+    ).toBeInTheDocument();
+    expect(
+      within(alertsRegion).getAllByText("P2 — High").length,
+    ).toBeGreaterThanOrEqual(1);
+
+    await user.click(
+      within(alertsRegion).getByRole("button", {
+        name: /kannur town feeder 1/i,
+      }),
+    );
+
+    expect(mapMocks.setView).toHaveBeenCalledWith(
+      [11.8752, 75.3704],
+      16,
+      { animate: true },
+    );
+
+    const detailPanel = screen.getByRole("region", { name: /ticket details/i });
+    expect(
+      within(detailPanel).getByText(SAMPLE_TICKETS[1].id),
     ).toBeInTheDocument();
   });
 });

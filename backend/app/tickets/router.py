@@ -54,4 +54,6 @@ def patch_ticket(
         signed_url_expires_seconds=settings.signed_url_expires_seconds,
         ticket_id=ticket_id,
         payload=payload,
+        cluster_min_lamps=settings.cluster_min_lamps,
+        cluster_window_minutes=settings.cluster_window_minutes,
     )

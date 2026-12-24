@@ -17,7 +17,13 @@ from app.clustering.rules import (
     choose_escalated_priority,
 )
 from app.config import Settings
-from app.db.repository import CreatedReportRecord, DatabaseError, TicketRecord
+from app.db.repository import (
+    ClusterCoordinateRecord,
+    CreatedReportRecord,
+    DatabaseError,
+    OutageClusterRecord,
+    TicketRecord,
+)
 from app.db.storage import StorageError
 from app.dependencies import (
     get_app_settings,
@@ -119,16 +125,79 @@ class FakeRepository:
     """In-memory replacement for PostgresRepository used by tests."""
 
     def __init__(self) -> None:
+        self.feeders: dict[str, dict] = {}
+        self.poles: list[dict] = []
         self.tickets: list[dict] = []
         self.reports: list[dict] = []
+        self.clusters: list[dict] = []
+        self.cluster_tickets: set[tuple[UUID, UUID]] = set()
         self.fail_health = False
         self.fail_create = False
         self.fail_list = False
         self.fail_update = False
+        self.fail_clusters = False
 
     def check_health(self) -> None:
         if self.fail_health:
             raise DatabaseError("Simulated database outage: secret-dsn-should-not-leak")
+
+    def _find_nearest_feeder(
+        self,
+        *,
+        latitude: float,
+        longitude: float,
+        radius_meters: float,
+    ) -> str | None:
+        matches: list[tuple[float, str]] = []
+        for pole in self.poles:
+            distance = _haversine_meters(
+                pole["latitude"],
+                pole["longitude"],
+                latitude,
+                longitude,
+            )
+            if distance <= radius_meters:
+                matches.append((distance, pole["feeder_id"]))
+        if not matches:
+            return None
+        matches.sort(key=lambda item: item[0])
+        return matches[0][1]
+
+    def _sync_feeder_cluster(
+        self,
+        *,
+        feeder_id: str,
+        min_lamps: int,
+        window_minutes: int,
+    ) -> None:
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
+        lamp_tickets = [
+            t
+            for t in self.tickets
+            if t["feeder_id"] == feeder_id
+            and t["hazard_type"] == "lamp_out"
+            and t["status"] not in ACTIVE_EXCLUDED_STATUSES
+            and t["created_at"] >= cutoff
+        ]
+        if len(lamp_tickets) >= min_lamps:
+            active_cluster = next(
+                (c for c in self.clusters if c["feeder_id"] == feeder_id and c["active"]),
+                None,
+            )
+            if active_cluster is None:
+                active_cluster = {
+                    "id": uuid4(),
+                    "feeder_id": feeder_id,
+                    "created_at": datetime.now(timezone.utc),
+                    "active": True,
+                }
+                self.clusters.append(active_cluster)
+            for t in lamp_tickets:
+                self.cluster_tickets.add((active_cluster["id"], t["id"]))
+        else:
+            for c in self.clusters:
+                if c["feeder_id"] == feeder_id and c["active"]:
+                    c["active"] = False
 
     def create_ticket_and_report(
         self,
@@ -144,6 +213,9 @@ class FakeRepository:
         ai_result: dict | None = None,
         duplicate_radius_meters: float = 50.0,
         duplicate_window_hours: int = 24,
+        feeder_match_radius_meters: float = 50.0,
+        cluster_min_lamps: int = 3,
+        cluster_window_minutes: int = 30,
     ) -> CreatedReportRecord:
         if self.fail_create:
             raise DatabaseError("Simulated insert failure")
@@ -186,17 +258,23 @@ class FakeRepository:
             ticket_status = matched["status"]
             ticket_hazard = matched["hazard_type"]
             ticket_priority = matched["priority"]
+            ticket_feeder_id = matched["feeder_id"]
             is_duplicate = True
         else:
             ticket_id = uuid4()
             ticket_status = status
             ticket_hazard = hazard_type
             ticket_priority = priority
+            ticket_feeder_id = self._find_nearest_feeder(
+                latitude=latitude,
+                longitude=longitude,
+                radius_meters=feeder_match_radius_meters,
+            )
             is_duplicate = False
             self.tickets.append(
                 {
                     "id": ticket_id,
-                    "feeder_id": None,
+                    "feeder_id": ticket_feeder_id,
                     "hazard_type": hazard_type,
                     "priority": priority,
                     "status": status,
@@ -220,6 +298,12 @@ class FakeRepository:
                 "created_at": now,
             }
         )
+        if ticket_feeder_id is not None:
+            self._sync_feeder_cluster(
+                feeder_id=ticket_feeder_id,
+                min_lamps=cluster_min_lamps,
+                window_minutes=cluster_window_minutes,
+            )
         report_count = sum(1 for r in self.reports if r["ticket_id"] == ticket_id)
         return CreatedReportRecord(
             report_id=report_id,
@@ -228,6 +312,7 @@ class FakeRepository:
             hazard_type=ticket_hazard,
             priority=ticket_priority,
             image_url=image_path,
+            feeder_id=ticket_feeder_id,
             is_duplicate=is_duplicate,
             report_count=report_count,
         )
@@ -290,6 +375,8 @@ class FakeRepository:
         status: str | None,
         update_priority: bool,
         priority: str | None,
+        cluster_min_lamps: int = 3,
+        cluster_window_minutes: int = 30,
     ) -> TicketRecord | None:
         if self.fail_update:
             raise DatabaseError("Simulated update failure")
@@ -301,6 +388,12 @@ class FakeRepository:
                 if update_priority:
                     t["priority"] = priority
                 t["updated_at"] = datetime.now(timezone.utc)
+                if t["feeder_id"] is not None:
+                    self._sync_feeder_cluster(
+                        feeder_id=t["feeder_id"],
+                        min_lamps=cluster_min_lamps,
+                        window_minutes=cluster_window_minutes,
+                    )
                 ticket_reports = sorted(
                     (r for r in self.reports if r["ticket_id"] == t["id"]),
                     key=lambda r: r["created_at"],
@@ -329,6 +422,66 @@ class FakeRepository:
                     ),
                 )
         return None
+
+    def list_active_clusters(
+        self,
+        *,
+        min_lamps: int = 3,
+        window_minutes: int = 30,
+    ) -> list[OutageClusterRecord]:
+        if self.fail_clusters:
+            raise DatabaseError("Simulated clusters query failure")
+
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
+        grouped: dict[str, list[dict]] = {}
+        for t in self.tickets:
+            if (
+                t["feeder_id"] is not None
+                and t["feeder_id"] in self.feeders
+                and t["hazard_type"] == "lamp_out"
+                and t["status"] not in ACTIVE_EXCLUDED_STATUSES
+                and t["created_at"] >= cutoff
+            ):
+                grouped.setdefault(t["feeder_id"], []).append(t)
+
+        clusters: list[OutageClusterRecord] = []
+        for feeder_id, group_tickets in grouped.items():
+            if len(group_tickets) < min_lamps:
+                continue
+            group_tickets.sort(key=lambda t: t["created_at"])
+            active_cluster = next(
+                (c for c in self.clusters if c["feeder_id"] == feeder_id and c["active"]),
+                None,
+            )
+            feeder = self.feeders[feeder_id]
+            latitudes = [t["latitude"] for t in group_tickets]
+            longitudes = [t["longitude"] for t in group_tickets]
+            timestamps = [t["created_at"] for t in group_tickets]
+            clusters.append(
+                OutageClusterRecord(
+                    cluster_id=active_cluster["id"] if active_cluster else None,
+                    feeder_id=feeder_id,
+                    feeder_name=feeder["name"],
+                    section=feeder["section"],
+                    priority="P2",
+                    ticket_count=len(group_tickets),
+                    window_start=min(timestamps),
+                    window_end=max(timestamps),
+                    center_latitude=sum(latitudes) / len(latitudes),
+                    center_longitude=sum(longitudes) / len(longitudes),
+                    ticket_ids=[UUID(str(t["id"])) for t in group_tickets],
+                    coordinates=[
+                        ClusterCoordinateRecord(
+                            ticket_id=UUID(str(t["id"])),
+                            latitude=t["latitude"],
+                            longitude=t["longitude"],
+                        )
+                        for t in group_tickets
+                    ],
+                )
+            )
+        clusters.sort(key=lambda c: c.window_end, reverse=True)
+        return clusters
 
 
 @pytest.fixture

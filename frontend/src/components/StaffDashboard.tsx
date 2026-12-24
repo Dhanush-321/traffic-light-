@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { fetchClusters, type OutageClusterItem } from "../api/clusters";
 import {
   TICKET_PRIORITIES,
   TICKET_STATUSES,
@@ -13,7 +14,7 @@ import {
   type TicketUpdateInput,
 } from "../api/tickets";
 import { PriorityBadge } from "./PriorityBadge";
-import { StaffTicketMap } from "./StaffTicketMap";
+import { StaffTicketMap, type MapFocusTarget } from "./StaffTicketMap";
 import { TicketDetailPanel } from "./TicketDetailPanel";
 
 const SESSION_STORAGE_KEY = "kseb_staff_key";
@@ -63,6 +64,13 @@ export function StaffDashboard() {
   const [isUnlocking, setIsUnlocking] = useState(false);
 
   const [tickets, setTickets] = useState<TicketItem[]>([]);
+  const [clusters, setClusters] = useState<OutageClusterItem[]>([]);
+  const [focusedClusterFeederId, setFocusedClusterFeederId] = useState<
+    string | null
+  >(null);
+  const [mapFocusTarget, setMapFocusTarget] = useState<MapFocusTarget | null>(
+    null,
+  );
   const [statusFilter, setStatusFilter] = useState<TicketStatus | "">("");
   const [priorityFilter, setPriorityFilter] = useState<Priority | "">("");
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
@@ -73,9 +81,29 @@ export function StaffDashboard() {
     clearStoredKey();
     setStaffKey(null);
     setTickets([]);
+    setClusters([]);
+    setFocusedClusterFeederId(null);
+    setMapFocusTarget(null);
     setSelectedTicketId(null);
     setLoadError(null);
     setAuthError(reason ?? null);
+  }, []);
+
+  const loadClusters = useCallback(async (activeKey: string) => {
+    try {
+      const clusterData = await fetchClusters(activeKey);
+      setClusters(clusterData);
+      setFocusedClusterFeederId((current) =>
+        current && clusterData.some((c) => c.feeder_id === current)
+          ? current
+          : null,
+      );
+    } catch (error) {
+      if (error instanceof TicketsApiError && error.statusCode === 401) {
+        return;
+      }
+      setClusters([]);
+    }
   }, []);
 
   const loadTickets = useCallback(
@@ -95,6 +123,7 @@ export function StaffDashboard() {
           }
           return data[0]?.id ?? null;
         });
+        void loadClusters(activeKey);
       } catch (error) {
         if (error instanceof TicketsApiError && error.statusCode === 401) {
           handleLock(
@@ -111,7 +140,7 @@ export function StaffDashboard() {
         setIsLoading(false);
       }
     },
-    [handleLock],
+    [handleLock, loadClusters],
   );
 
   useEffect(() => {
@@ -164,6 +193,7 @@ export function StaffDashboard() {
         setTickets((prev) =>
           prev.map((item) => (item.id === updated.id ? updated : item)),
         );
+        void loadClusters(staffKey);
       } catch (error) {
         if (error instanceof TicketsApiError && error.statusCode === 401) {
           handleLock(
@@ -173,8 +203,31 @@ export function StaffDashboard() {
         throw error;
       }
     },
-    [staffKey, handleLock],
+    [staffKey, handleLock, loadClusters],
   );
+
+  const handleFocusCluster = useCallback(
+    (cluster: OutageClusterItem) => {
+      setFocusedClusterFeederId(cluster.feeder_id);
+      setMapFocusTarget({
+        latitude: cluster.center_latitude,
+        longitude: cluster.center_longitude,
+        zoom: 16,
+        key: Date.now(),
+      });
+      if (cluster.ticket_ids.length > 0) {
+        const match = tickets.find((t) => cluster.ticket_ids.includes(t.id));
+        if (match) {
+          setSelectedTicketId(match.id);
+        }
+      }
+    },
+    [tickets],
+  );
+
+  const focusedCluster =
+    clusters.find((c) => c.feeder_id === focusedClusterFeederId) ?? null;
+  const highlightedTicketIds = focusedCluster?.ticket_ids ?? [];
 
   const selectedTicket =
     tickets.find((item) => item.id === selectedTicketId) ?? null;
@@ -322,6 +375,54 @@ export function StaffDashboard() {
         </div>
       )}
 
+      {clusters.length > 0 && (
+        <section
+          className="card cluster-alerts"
+          role="region"
+          aria-label="Outage cluster alerts"
+        >
+          <div className="cluster-alerts__header">
+            <h2 className="cluster-alerts__title">
+              Outage Cluster Alerts ({clusters.length})
+            </h2>
+            <PriorityBadge priority="P2" />
+          </div>
+          <p className="cluster-alerts__subtitle">
+            3 or more active lamp outages detected on the same feeder within 30
+            minutes. Click an alert to focus the map.
+          </p>
+          <ul className="cluster-alert-list">
+            {clusters.map((cluster) => {
+              const isFocused = cluster.feeder_id === focusedClusterFeederId;
+              return (
+                <li key={cluster.feeder_id}>
+                  <button
+                    type="button"
+                    className={`cluster-alert-card ${isFocused ? "cluster-alert-card--active" : ""}`}
+                    aria-pressed={isFocused}
+                    onClick={() => handleFocusCluster(cluster)}
+                  >
+                    <div className="cluster-alert-card__top">
+                      <span className="cluster-alert-card__feeder">
+                        {cluster.feeder_name}{" "}
+                        <span className="mono">({cluster.feeder_id})</span>
+                      </span>
+                      <PriorityBadge priority={cluster.priority} />
+                    </div>
+                    <p className="cluster-alert-card__meta">
+                      <span>
+                        {cluster.ticket_count} active lamp_out tickets
+                      </span>
+                      <span>Focus on map</span>
+                    </p>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
       {isLoading && tickets.length === 0 ? (
         <section className="card empty-state" role="status" aria-live="polite">
           <p className="empty-state__text">Loading tickets…</p>
@@ -332,6 +433,7 @@ export function StaffDashboard() {
             tickets={[]}
             selectedTicketId={null}
             onSelectTicket={setSelectedTicketId}
+            focusTarget={mapFocusTarget}
           />
           <section className="card empty-state" role="status" aria-live="polite">
             <p className="empty-state__text">
@@ -346,6 +448,8 @@ export function StaffDashboard() {
               tickets={tickets}
               selectedTicketId={selectedTicketId}
               onSelectTicket={setSelectedTicketId}
+              focusTarget={mapFocusTarget}
+              highlightedTicketIds={highlightedTicketIds}
             />
 
             <TicketDetailPanel

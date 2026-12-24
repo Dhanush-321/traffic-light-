@@ -146,6 +146,9 @@ async def create_report(
             ai_result=triage_outcome.ai_result,
             duplicate_radius_meters=settings.duplicate_radius_meters,
             duplicate_window_hours=settings.duplicate_window_hours,
+            feeder_match_radius_meters=settings.feeder_match_radius_meters,
+            cluster_min_lamps=settings.cluster_min_lamps,
+            cluster_window_minutes=settings.cluster_window_minutes,
         )
     except DatabaseError:
         logger.exception("Database insert failed after image upload; cleaning up object")
@@ -164,6 +167,7 @@ async def create_report(
         status=created.status,  # type: ignore[arg-type]
         hazard_type=created.hazard_type,  # type: ignore[arg-type]
         priority=created.priority,  # type: ignore[arg-type]
+        feeder_id=created.feeder_id,
         is_duplicate=created.is_duplicate,
         report_count=created.report_count,
     )
