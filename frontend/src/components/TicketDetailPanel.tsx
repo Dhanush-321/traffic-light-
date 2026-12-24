@@ -99,7 +99,12 @@ export function TicketDetailPanel({
           </h2>
           <p className="detail-panel__id mono">{ticket.id}</p>
         </div>
-        <PriorityBadge priority={ticket.priority} />
+        <div className="detail-panel__badges">
+          {ticket.source === "simulator" && (
+            <span className="simulated-pill">Simulated</span>
+          )}
+          <PriorityBadge priority={ticket.priority} />
+        </div>
       </div>
 
       <div className="detail-photo">
@@ -145,41 +150,84 @@ export function TicketDetailPanel({
         </div>
       )}
 
-      <div className="ai-triage-box" aria-label="AI triage summary">
-        <div className="ai-triage-box__header">
-          <p className="detail-description__label">AI Triage</p>
-          {ticket.ai_result?.mock && (
-            <span className="mock-pill">Mock AI</span>
+      {ticket.source === "simulator" ? (
+        <div
+          className="ai-triage-box ai-triage-box--simulated"
+          aria-label="Simulated telemetry summary"
+        >
+          <div className="ai-triage-box__header">
+            <p className="detail-description__label">Simulated Telemetry</p>
+            <span className="simulated-pill">Simulated</span>
+          </div>
+          <p className="ai-triage-box__note">
+            Simulated sensor event — not a live field reading.
+          </p>
+          {ticket.ai_result && (
+            <dl className="ai-triage-grid">
+              {ticket.ai_result.event_type && (
+                <div className="detail-grid__item">
+                  <dt>Event</dt>
+                  <dd className="mono">{ticket.ai_result.event_type}</dd>
+                </div>
+              )}
+              {ticket.ai_result.pole_id && (
+                <div className="detail-grid__item">
+                  <dt>Pole ID</dt>
+                  <dd className="mono">{ticket.ai_result.pole_id}</dd>
+                </div>
+              )}
+              {typeof ticket.ai_result.voltage === "number" && (
+                <div className="detail-grid__item">
+                  <dt>Voltage</dt>
+                  <dd>{ticket.ai_result.voltage.toFixed(1)} V</dd>
+                </div>
+              )}
+              {typeof ticket.ai_result.tilt_degrees === "number" && (
+                <div className="detail-grid__item">
+                  <dt>Tilt</dt>
+                  <dd>{ticket.ai_result.tilt_degrees.toFixed(1)}°</dd>
+                </div>
+              )}
+            </dl>
           )}
         </div>
+      ) : (
+        <div className="ai-triage-box" aria-label="AI triage summary">
+          <div className="ai-triage-box__header">
+            <p className="detail-description__label">AI Triage</p>
+            {ticket.ai_result?.mock && (
+              <span className="mock-pill">Mock AI</span>
+            )}
+          </div>
 
-        {!ticket.ai_result ? (
-          <p className="ai-triage-box__note">Not triaged by AI.</p>
-        ) : ticket.ai_result.error ? (
-          <p className="ai-triage-box__note">
-            AI triage unavailable — routed for manual review.
-          </p>
-        ) : (
-          <dl className="ai-triage-grid">
-            <div className="detail-grid__item">
-              <dt>Validity</dt>
-              <dd>
-                {ticket.ai_result.is_valid
-                  ? "Valid fault photo"
-                  : "Flagged as invalid"}
-              </dd>
-            </div>
-            <div className="detail-grid__item">
-              <dt>Confidence</dt>
-              <dd>
-                {typeof ticket.ai_result.confidence === "number"
-                  ? `${Math.round(ticket.ai_result.confidence * 100)}%${ticket.ai_result.confidence < 0.6 ? " (Low — review needed)" : ""}`
-                  : "Unknown"}
-              </dd>
-            </div>
-          </dl>
-        )}
-      </div>
+          {!ticket.ai_result ? (
+            <p className="ai-triage-box__note">Not triaged by AI.</p>
+          ) : ticket.ai_result.error ? (
+            <p className="ai-triage-box__note">
+              AI triage unavailable — routed for manual review.
+            </p>
+          ) : (
+            <dl className="ai-triage-grid">
+              <div className="detail-grid__item">
+                <dt>Validity</dt>
+                <dd>
+                  {ticket.ai_result.is_valid
+                    ? "Valid fault photo"
+                    : "Flagged as invalid"}
+                </dd>
+              </div>
+              <div className="detail-grid__item">
+                <dt>Confidence</dt>
+                <dd>
+                  {typeof ticket.ai_result.confidence === "number"
+                    ? `${Math.round(ticket.ai_result.confidence * 100)}%${ticket.ai_result.confidence < 0.6 ? " (Low — review needed)" : ""}`
+                    : "Unknown"}
+                </dd>
+              </div>
+            </dl>
+          )}
+        </div>
+      )}
 
       <dl className="detail-grid">
         <div className="detail-grid__item">

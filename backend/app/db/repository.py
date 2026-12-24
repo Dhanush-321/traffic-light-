@@ -68,6 +68,7 @@ class TicketRecord:
     latest_image_path: str | None = None
     latest_description: str | None = None
     latest_ai_result: dict[str, Any] | None = None
+    latest_source: str = "citizen"
 
 
 class DatabaseRepository(Protocol):
@@ -380,11 +381,12 @@ class PostgresRepository:
                         COUNT(r.id)::int AS report_count,
                         latest.image_url AS latest_image_path,
                         latest.description AS latest_description,
-                        latest.ai_result AS latest_ai_result
+                        latest.ai_result AS latest_ai_result,
+                        latest.source AS latest_source
                     FROM public.tickets t
                     LEFT JOIN public.reports r ON r.ticket_id = t.id
                     LEFT JOIN LATERAL (
-                        SELECT r_latest.image_url, r_latest.description, r_latest.ai_result
+                        SELECT r_latest.image_url, r_latest.description, r_latest.ai_result, r_latest.source
                         FROM public.reports r_latest
                         WHERE r_latest.ticket_id = t.id
                         ORDER BY r_latest.created_at DESC
@@ -392,7 +394,7 @@ class PostgresRepository:
                     ) latest ON true
                     WHERE (%s::text IS NULL OR t.status = %s::text)
                       AND (%s::text IS NULL OR t.priority = %s::text)
-                    GROUP BY t.id, latest.image_url, latest.description, latest.ai_result
+                    GROUP BY t.id, latest.image_url, latest.description, latest.ai_result, latest.source
                     ORDER BY t.created_at DESC
                     LIMIT %s
                     """,
@@ -418,6 +420,7 @@ class PostgresRepository:
                 latest_image_path=row["latest_image_path"],
                 latest_description=row["latest_description"],
                 latest_ai_result=row["latest_ai_result"],
+                latest_source=row["latest_source"] or "citizen",
             )
             for row in rows
         ]
@@ -528,11 +531,12 @@ class PostgresRepository:
                             COUNT(r.id)::int AS report_count,
                             latest.image_url AS latest_image_path,
                             latest.description AS latest_description,
-                            latest.ai_result AS latest_ai_result
+                            latest.ai_result AS latest_ai_result,
+                            latest.source AS latest_source
                         FROM updated u
                         LEFT JOIN public.reports r ON r.ticket_id = u.id
                         LEFT JOIN LATERAL (
-                            SELECT r_latest.image_url, r_latest.description, r_latest.ai_result
+                            SELECT r_latest.image_url, r_latest.description, r_latest.ai_result, r_latest.source
                             FROM public.reports r_latest
                             WHERE r_latest.ticket_id = u.id
                             ORDER BY r_latest.created_at DESC
@@ -549,7 +553,8 @@ class PostgresRepository:
                             u.updated_at,
                             latest.image_url,
                             latest.description,
-                            latest.ai_result
+                            latest.ai_result,
+                            latest.source
                         """,
                         (update_status, status, update_priority, priority, ticket_id),
                     ).fetchone()
@@ -583,6 +588,7 @@ class PostgresRepository:
             latest_image_path=row["latest_image_path"],
             latest_description=row["latest_description"],
             latest_ai_result=row["latest_ai_result"],
+            latest_source=row["latest_source"] or "citizen",
         )
 
     def list_active_clusters(

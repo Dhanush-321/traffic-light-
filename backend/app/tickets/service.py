@@ -45,6 +45,7 @@ def _to_ticket_item(
         image_signed_url=image_signed_url,
         description=record.latest_description,
         ai_result=record.latest_ai_result,
+        source=record.latest_source,  # type: ignore[arg-type]
     )
 
 

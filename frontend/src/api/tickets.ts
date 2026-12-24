@@ -23,12 +23,20 @@ export const TICKET_PRIORITIES = ["P1", "P2", "P3"] as const;
 
 export type Priority = (typeof TICKET_PRIORITIES)[number];
 
+export type ReportSource = "citizen" | "simulator";
+
 export interface AIResult {
   is_valid?: boolean;
   hazard_type?: string;
   confidence?: number;
   mock?: boolean;
   error?: string;
+  simulated?: boolean;
+  source?: string;
+  event_type?: string;
+  pole_id?: string | null;
+  voltage?: number | null;
+  tilt_degrees?: number | null;
 }
 
 export interface TicketItem {
@@ -45,6 +53,7 @@ export interface TicketItem {
   image_signed_url: string | null;
   description: string | null;
   ai_result: AIResult | null;
+  source?: ReportSource;
 }
 
 export interface TicketFilters {

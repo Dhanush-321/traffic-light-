@@ -107,7 +107,12 @@ export function StaffTicketMap({
               >
                 <Popup>
                   <div className="map-popup">
-                    <PriorityBadge priority={ticket.priority} />
+                    <div className="map-popup__badges">
+                      <PriorityBadge priority={ticket.priority} />
+                      {ticket.source === "simulator" && (
+                        <span className="simulated-pill">Simulated</span>
+                      )}
+                    </div>
                     <p className="map-popup__title">
                       {formatHazardType(ticket.hazard_type)}
                     </p>

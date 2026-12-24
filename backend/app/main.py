@@ -5,6 +5,7 @@ from app.clustering.router import router as clusters_router
 from app.config import Settings, get_settings
 from app.health.router import router as health_router
 from app.reports.router import router as reports_router
+from app.telemetry.router import router as telemetry_router
 from app.tickets.router import router as tickets_router
 
 
@@ -25,6 +26,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(reports_router)
     app.include_router(tickets_router)
     app.include_router(clusters_router)
+    app.include_router(telemetry_router)
     return app
 
 

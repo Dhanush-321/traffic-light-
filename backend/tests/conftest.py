@@ -363,6 +363,9 @@ class FakeRepository:
                     latest_ai_result=(
                         latest_report["ai_result"] if latest_report else None
                     ),
+                    latest_source=(
+                        latest_report["source"] if latest_report else "citizen"
+                    ),
                 )
             )
         return result
@@ -419,6 +422,9 @@ class FakeRepository:
                     ),
                     latest_ai_result=(
                         latest_report["ai_result"] if latest_report else None
+                    ),
+                    latest_source=(
+                        latest_report["source"] if latest_report else "citizen"
                     ),
                 )
         return None

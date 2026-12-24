@@ -611,6 +611,34 @@ body {
   border: 1px solid #f59e0b;
 }
 
+.simulated-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background-color: #ede9fe;
+  color: #5b21b6;
+  border: 1px solid #a78bfa;
+  white-space: nowrap;
+}
+
+.ai-triage-box--simulated {
+  background-color: #f5f3ff;
+  border-color: #c4b5fd;
+}
+
+.detail-panel__badges,
+.map-popup__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 /* Inputs & selects */
 .text-input,
 .select {
@@ -864,6 +892,11 @@ body {
 
 .ticket-card__hazard {
   margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
   font-weight: 700;
   font-size: 0.96rem;
   color: #102a43;

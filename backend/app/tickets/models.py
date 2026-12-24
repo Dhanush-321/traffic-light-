@@ -24,6 +24,8 @@ TicketStatus = Literal[
 
 Priority = Literal["P1", "P2", "P3"]
 
+ReportSource = Literal["citizen", "simulator"]
+
 
 class TicketItem(BaseModel):
     id: UUID
@@ -39,6 +41,7 @@ class TicketItem(BaseModel):
     image_signed_url: str | None = None
     description: str | None = None
     ai_result: dict[str, Any] | None = None
+    source: ReportSource = "citizen"
 
 
 class TicketUpdateRequest(BaseModel):

@@ -479,7 +479,10 @@ export function StaffDashboard() {
                       </div>
 
                       <p className="ticket-card__hazard">
-                        {formatHazardType(ticket.hazard_type)}
+                        <span>{formatHazardType(ticket.hazard_type)}</span>
+                        {ticket.source === "simulator" && (
+                          <span className="simulated-pill">Simulated</span>
+                        )}
                       </p>
 
                       <p className="ticket-card__meta">

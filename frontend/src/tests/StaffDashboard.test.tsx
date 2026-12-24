@@ -72,6 +72,7 @@ const SAMPLE_TICKETS: TicketItem[] = [
       confidence: 0.92,
       mock: true,
     },
+    source: "citizen",
   },
   {
     id: "22222222-2222-2222-2222-222222222222",
@@ -87,6 +88,7 @@ const SAMPLE_TICKETS: TicketItem[] = [
     image_signed_url: null,
     description: null,
     ai_result: null,
+    source: "citizen",
   },
   {
     id: "33333333-3333-3333-3333-333333333333",
@@ -107,6 +109,7 @@ const SAMPLE_TICKETS: TicketItem[] = [
       confidence: 0.45,
       mock: false,
     },
+    source: "citizen",
   },
   {
     id: "44444444-4444-4444-4444-444444444444",
@@ -128,6 +131,7 @@ const SAMPLE_TICKETS: TicketItem[] = [
       error: "gemini_timeout",
       mock: false,
     },
+    source: "citizen",
   },
 ];
 
@@ -558,5 +562,56 @@ describe("StaffDashboard", () => {
     expect(
       within(detailPanel).getByText(SAMPLE_TICKETS[1].id),
     ).toBeInTheDocument();
+  });
+
+  it("labels simulated telemetry tickets clearly in list and detail panel", async () => {
+    const simulatedTicket: TicketItem = {
+      id: "55555555-5555-5555-5555-555555555555",
+      feeder_id: "FDR-KNR-01",
+      hazard_type: "tree_on_line",
+      priority: "P1",
+      status: "reported",
+      latitude: 11.8756,
+      longitude: 75.3725,
+      created_at: "2026-12-24T10:00:00Z",
+      updated_at: "2026-12-24T10:00:00Z",
+      report_count: 1,
+      image_signed_url: null,
+      description: "Simulated tree fall near POLE-KNR-08",
+      source: "simulator",
+      ai_result: {
+        simulated: true,
+        source: "simulator",
+        event_type: "tree_on_line",
+        pole_id: "POLE-KNR-08",
+        voltage: 0.0,
+        tilt_degrees: 38.0,
+      },
+    };
+    sessionStorage.setItem("kseb_staff_key", "valid-demo-key");
+    vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
+      if (String(input).endsWith("/clusters")) {
+        return jsonResponse([], 200);
+      }
+      return jsonResponse([simulatedTicket], 200);
+    });
+
+    render(<StaffDashboard />);
+
+    const detailPanel = await screen.findByRole("region", {
+      name: /ticket details/i,
+    });
+    expect(
+      within(detailPanel).getAllByText("Simulated").length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(
+      within(detailPanel).getByText(/simulated sensor event/i),
+    ).toBeInTheDocument();
+    expect(within(detailPanel).getByText("POLE-KNR-08")).toBeInTheDocument();
+    expect(within(detailPanel).getByText("0.0 V")).toBeInTheDocument();
+    expect(within(detailPanel).getByText("38.0°")).toBeInTheDocument();
+
+    const ticketList = screen.getByRole("list");
+    expect(within(ticketList).getByText("Simulated")).toBeInTheDocument();
   });
 });
