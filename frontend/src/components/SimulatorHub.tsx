@@ -8,7 +8,6 @@ interface ScenarioSpec {
   title: string;
   summary: string;
   priorityNote: string;
-  command: string;
   events: Array<Record<string, unknown>>;
 }
 
@@ -19,7 +18,6 @@ const SCENARIOS: ScenarioSpec[] = [
     summary:
       "Healthy telemetry from POLE-KNR-01 and POLE-KNR-02 (230V nominal). Creates no fault tickets.",
     priorityNote: "Healthy • No ticket",
-    command: ".\\venv\\Scripts\\python.exe simulator\\simulate.py --scenario normal",
     events: [
       {
         event_type: "normal",
@@ -38,7 +36,6 @@ const SCENARIOS: ScenarioSpec[] = [
     summary:
       "Triggers a simulated 24.5° tilt alarm south of POLE-KNR-03 to test P2 classification.",
     priorityNote: "P2 — High",
-    command: ".\\venv\\Scripts\\python.exe simulator\\simulate.py --scenario leaning",
     events: [
       {
         event_type: "tilt",
@@ -57,7 +54,6 @@ const SCENARIOS: ScenarioSpec[] = [
     summary:
       "Simulates a tree branch crossing the overhead line at POLE-KNR-08 (FDR-KNR-02) with zero voltage.",
     priorityNote: "P1 — Critical",
-    command: ".\\venv\\Scripts\\python.exe simulator\\simulate.py --scenario tree_fall",
     events: [
       {
         event_type: "tree_on_line",
@@ -77,8 +73,6 @@ const SCENARIOS: ScenarioSpec[] = [
     summary:
       "Sends a lamp_out (P3) followed by a fallen_pole (P1) ~17 m away at POLE-KNR-06 to verify merging and priority escalation.",
     priorityNote: "P3 → P1 Escalation",
-    command:
-      ".\\venv\\Scripts\\python.exe simulator\\simulate.py --scenario duplicate_storm",
     events: [
       {
         event_type: "lamp_out",
@@ -107,8 +101,6 @@ const SCENARIOS: ScenarioSpec[] = [
     summary:
       "Fires 3 spaced lamp_out events on FDR-KNR-01 (POLE-KNR-03/04/05) to trigger a P2 Outage Cluster Alert.",
     priorityNote: "P2 — Outage Cluster",
-    command:
-      ".\\venv\\Scripts\\python.exe simulator\\simulate.py --scenario feeder_outage",
     events: [
       {
         event_type: "lamp_out",
@@ -158,7 +150,14 @@ export function SimulatorHub({ onOpenDashboard }: SimulatorHubProps) {
   }
 
   const handleRunLive = async (scenario: ScenarioSpec) => {
-    if (!sessionStaffKey) {
+    let activeStaffKey: string | null = null;
+    try {
+      activeStaffKey = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    } catch {
+      activeStaffKey = null;
+    }
+
+    if (!activeStaffKey) {
       setErrorMessage("Sign in via Staff Login first to run live telemetry scenarios.");
       return;
     }
@@ -174,7 +173,7 @@ export function SimulatorHub({ onOpenDashboard }: SimulatorHubProps) {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "X-Staff-Key": sessionStaffKey,
+            "X-Staff-Key": activeStaffKey,
           },
           body: JSON.stringify({
             ...event,
@@ -230,18 +229,14 @@ export function SimulatorHub({ onOpenDashboard }: SimulatorHubProps) {
         </div>
       </header>
 
-      <section className="card sim-cli-card" aria-label="PowerShell CLI usage">
-        <p className="detail-description__label">Run All Scenarios (PowerShell)</p>
-        <pre className="sim-code">
-          {".\\venv\\Scripts\\python.exe simulator\\simulate.py --scenario all"}
-        </pre>
-        {!sessionStaffKey && (
+      {!sessionStaffKey && (
+        <section className="card" aria-label="Staff access notice">
           <p className="field__hint">
             To trigger scenarios straight from this page, unlock the dashboard
             with your staff key via <strong>Staff Login</strong>.
           </p>
-        )}
-      </section>
+        </section>
+      )}
 
       {errorMessage && (
         <div className="error-banner" role="alert">
@@ -263,7 +258,6 @@ export function SimulatorHub({ onOpenDashboard }: SimulatorHubProps) {
               <span className="status-pill">{scenario.priorityNote}</span>
             </div>
             <p className="sim-card__summary">{scenario.summary}</p>
-            <pre className="sim-code sim-code--compact">{scenario.command}</pre>
             <button
               type="button"
               className="btn btn--primary"

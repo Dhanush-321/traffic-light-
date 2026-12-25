@@ -40,6 +40,7 @@ def get_triage_client(
     return GeminiTriageClient(
         api_key=settings.gemini_api_key,
         model=settings.gemini_model,
+        fallback_models=settings.gemini_fallback_models,
         confidence_threshold=settings.ai_confidence_threshold,
         timeout_seconds=settings.ai_timeout_seconds,
     )

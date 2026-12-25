@@ -4,11 +4,18 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.dependencies import get_app_settings, get_repository, get_storage
+from app.dependencies import (
+    get_app_settings,
+    get_repository,
+    get_storage,
+    get_triage_client,
+)
 from app.main import create_app
+from app.triage.models import TriageOutcome
 from tests.conftest import (
     FakeRepository,
     FakeStorage,
+    FakeTriageClient,
     TEST_STAFF_KEY,
     VALID_JPEG_BYTES,
 )
@@ -224,3 +231,79 @@ def test_get_tickets_falls_back_to_null_signed_url_when_signing_fails(
     assert len(items) == 1
     assert items[0]["image_signed_url"] is None
     assert items[0]["description"] == "Streetlight out"
+
+
+def test_get_tickets_exposes_is_valid_without_mislabelling_errors(
+    client: TestClient,
+    fake_triage: FakeTriageClient,
+) -> None:
+    # 1. Invalid/unrelated photo -> is_valid=False, stays needs_review
+    fake_triage.outcome = TriageOutcome(
+        hazard_type="unknown",
+        priority=None,
+        status="needs_review",
+        ai_result={
+            "is_valid": False,
+            "hazard_type": "unknown",
+            "confidence": 0.2,
+            "mock": True,
+        },
+    )
+    invalid_resp = client.post(
+        "/reports",
+        data={"latitude": "11.8745", "longitude": "75.3704"},
+        files={"image": ("selfie.jpg", VALID_JPEG_BYTES, "image/jpeg")},
+    )
+    assert invalid_resp.status_code == 201
+    invalid_id = invalid_resp.json()["ticket_id"]
+
+    # 2. Valid photo -> is_valid=True
+    fake_triage.outcome = TriageOutcome(
+        hazard_type="leaning_pole",
+        priority="P2",
+        status="reported",
+        ai_result={
+            "is_valid": True,
+            "hazard_type": "leaning_pole",
+            "confidence": 0.9,
+            "mock": True,
+        },
+    )
+    valid_resp = client.post(
+        "/reports",
+        data={"latitude": "11.8760", "longitude": "75.3720"},
+        files={"image": ("pole.jpg", VALID_JPEG_BYTES, "image/jpeg")},
+    )
+    assert valid_resp.status_code == 201
+    valid_id = valid_resp.json()["ticket_id"]
+
+    # 3. AI outage/error -> is_valid=None (not flagged as spam)
+    fake_triage.outcome = TriageOutcome(
+        hazard_type="unknown",
+        priority=None,
+        status="needs_review",
+        ai_result={
+            "is_valid": False,
+            "hazard_type": "unknown",
+            "confidence": 0.0,
+            "error": "gemini_http_503",
+            "mock": False,
+        },
+    )
+    error_resp = client.post(
+        "/reports",
+        data={"latitude": "11.8775", "longitude": "75.3740"},
+        files={"image": ("dark.jpg", VALID_JPEG_BYTES, "image/jpeg")},
+    )
+    assert error_resp.status_code == 201
+    error_id = error_resp.json()["ticket_id"]
+
+    listed = client.get("/tickets", headers={"X-Staff-Key": TEST_STAFF_KEY})
+    assert listed.status_code == 200
+    by_id = {item["id"]: item for item in listed.json()}
+
+    assert by_id[invalid_id]["is_valid"] is False
+    assert by_id[invalid_id]["status"] == "needs_review"
+    assert by_id[valid_id]["is_valid"] is True
+    assert by_id[error_id]["is_valid"] is None
+    assert by_id[error_id]["status"] == "needs_review"

@@ -53,7 +53,25 @@ export interface TicketItem {
   image_signed_url: string | null;
   description: string | null;
   ai_result: AIResult | null;
+  is_valid?: boolean | null;
   source?: ReportSource;
+}
+
+export function isFlaggedUnrelatedPhoto(ticket: TicketItem): boolean {
+  if (ticket.source === "simulator") {
+    return false;
+  }
+  if (ticket.is_valid === false) {
+    return true;
+  }
+  if (ticket.is_valid === true) {
+    return false;
+  }
+  return Boolean(
+    ticket.ai_result &&
+      !ticket.ai_result.error &&
+      ticket.ai_result.is_valid === false,
+  );
 }
 
 export interface TicketFilters {

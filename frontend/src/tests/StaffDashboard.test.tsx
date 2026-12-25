@@ -241,6 +241,10 @@ describe("StaffDashboard", () => {
     });
 
     expect(sessionStorage.getItem("kseb_staff_key")).toBe("valid-demo-key");
+    expect(sessionStorage.getItem("kseb_staff_username")).toBe("Operator");
+    expect(screen.getByText(/signed in as/i)).toHaveTextContent(
+      "Signed in as Operator",
+    );
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8000/tickets",
       expect.objectContaining({
@@ -262,6 +266,45 @@ describe("StaffDashboard", () => {
     expect(within(ticketList).getByText("P2 — High")).toBeInTheDocument();
     expect(within(ticketList).getByText("P3 — Standard")).toBeInTheDocument();
     expect(within(ticketList).getByText("Unassigned")).toBeInTheDocument();
+  });
+
+  it("displays entered operator username locally without sending it to backend and clears it on lock", async () => {
+    const fetchMock = vi.mocked(globalThis.fetch);
+    fetchMock.mockResolvedValue(jsonResponse(SAMPLE_TICKETS, 200));
+
+    const user = userEvent.setup();
+    render(<StaffDashboard />);
+
+    await user.type(screen.getByLabelText(/username/i), "arjun.kseb");
+    await user.type(screen.getByLabelText(/staff key/i), "valid-demo-key");
+    await user.click(screen.getByRole("button", { name: /unlock dashboard/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/signed in as/i)).toHaveTextContent(
+        "Signed in as arjun.kseb",
+      );
+    });
+    expect(sessionStorage.getItem("kseb_staff_username")).toBe("arjun.kseb");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/tickets",
+      expect.objectContaining({
+        headers: { "X-Staff-Key": "valid-demo-key" },
+      }),
+    );
+    expect(JSON.stringify(fetchMock.mock.calls)).not.toContain("arjun.kseb");
+
+    await user.click(screen.getByRole("button", { name: /^log out$/i }));
+    expect(sessionStorage.getItem("kseb_staff_key")).toBeNull();
+    expect(sessionStorage.getItem("kseb_staff_username")).toBeNull();
+    expect(screen.getByLabelText(/username/i)).toHaveValue("");
+    expect(screen.getByLabelText(/staff key/i)).toHaveValue("");
+    expect(
+      screen.getByRole("button", { name: /unlock dashboard/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/4 tickets shown/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/ticket list/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/ticket map/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/ticket filters/i)).not.toBeInTheDocument();
   });
 
   it("filters tickets by status and priority and displays empty state", async () => {
@@ -632,5 +675,214 @@ describe("StaffDashboard", () => {
 
     const ticketList = screen.getByRole("list");
     expect(within(ticketList).getByText("Simulated")).toBeInTheDocument();
+  });
+
+  it("clears active filters and loaded tickets on Log Out so re-login starts fresh", async () => {
+    const fetchMock = vi.mocked(globalThis.fetch);
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/clusters")) {
+        return jsonResponse([], 200);
+      }
+      if (url.includes("status=verified")) {
+        return jsonResponse([SAMPLE_TICKETS[1]], 200);
+      }
+      return jsonResponse(SAMPLE_TICKETS, 200);
+    });
+
+    const user = userEvent.setup();
+    render(<StaffDashboard />);
+
+    await user.type(screen.getByLabelText(/staff key/i), "valid-demo-key");
+    await user.click(screen.getByRole("button", { name: /unlock dashboard/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/4 tickets shown/i)).toBeInTheDocument();
+    });
+
+    await user.selectOptions(
+      screen.getByLabelText(/^status$/i, { selector: "#filter-status" }),
+      "verified",
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/1 ticket shown/i)).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: /^log out$/i }));
+    expect(screen.getByRole("button", { name: /unlock dashboard/i })).toBeInTheDocument();
+    expect(screen.queryByText(/1 ticket shown/i)).not.toBeInTheDocument();
+
+    fetchMock.mockClear();
+    await user.type(screen.getByLabelText(/staff key/i), "valid-demo-key");
+    await user.click(screen.getByRole("button", { name: /unlock dashboard/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/4 tickets shown/i)).toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/tickets",
+      expect.objectContaining({
+        headers: { "X-Staff-Key": "valid-demo-key" },
+      }),
+    );
+    expect(
+      screen.getByLabelText(/^status$/i, { selector: "#filter-status" }),
+    ).toHaveValue("");
+  });
+
+  it("switches navbar button to Log Out while signed in and disables Simulator Hub after logout", async () => {
+    vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/health")) {
+        return jsonResponse({ status: "ok", database: "ok", mock_ai: false }, 200);
+      }
+      if (url.endsWith("/clusters")) {
+        return jsonResponse([], 200);
+      }
+      return jsonResponse(SAMPLE_TICKETS, 200);
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: /^staff login$/i }));
+    await user.type(screen.getByLabelText(/username/i), "maya.ops");
+    await user.type(screen.getByLabelText(/staff key/i), "valid-demo-key");
+    await user.click(screen.getByRole("button", { name: /unlock dashboard/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/4 tickets shown/i)).toBeInTheDocument();
+    });
+
+    const navbar = screen.getAllByRole("banner")[0];
+    expect(
+      within(navbar).getByRole("button", { name: /^log out$/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(navbar).queryByRole("button", { name: /^staff login$/i }),
+    ).not.toBeInTheDocument();
+
+    // Log out via the navbar button
+    await user.click(
+      within(navbar).getByRole("button", { name: /^log out$/i }),
+    );
+    expect(sessionStorage.getItem("kseb_staff_key")).toBeNull();
+    expect(sessionStorage.getItem("kseb_staff_username")).toBeNull();
+    expect(
+      within(navbar).getByRole("button", { name: /^staff login$/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /unlock dashboard/i }),
+    ).toBeInTheDocument();
+
+    // Simulator Hub reflects logged-out state
+    await user.click(
+      within(navbar).getByRole("button", { name: /simulator hub/i }),
+    );
+    const requiredButtons = screen.getAllByRole("button", {
+      name: /staff login required/i,
+    });
+    expect(requiredButtons.length).toBe(5);
+    for (const button of requiredButtons) {
+      expect(button).toBeDisabled();
+    }
+  });
+
+  it("shows Possible Spam / Unrelated Photo badge for is_valid false and keeps needs_review status", async () => {
+    const flaggedTicket: TicketItem = {
+      id: "aaaa1111-1111-1111-1111-111111111111",
+      feeder_id: null,
+      hazard_type: "unknown",
+      priority: null,
+      status: "needs_review",
+      latitude: 11.8745,
+      longitude: 75.3704,
+      created_at: "2026-12-25T10:00:00Z",
+      updated_at: "2026-12-25T10:00:00Z",
+      report_count: 1,
+      image_signed_url: null,
+      description: "Random selfie",
+      is_valid: false,
+      ai_result: {
+        is_valid: false,
+        hazard_type: "unknown",
+        confidence: 0.2,
+        mock: false,
+      },
+      source: "citizen",
+    };
+
+    sessionStorage.setItem("kseb_staff_key", "valid-demo-key");
+    vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
+      if (String(input).endsWith("/clusters")) {
+        return jsonResponse([], 200);
+      }
+      return jsonResponse([flaggedTicket], 200);
+    });
+
+    render(<StaffDashboard />);
+
+    const detailPanel = await screen.findByRole("region", {
+      name: /ticket details/i,
+    });
+    const ticketList = screen.getByRole("list");
+
+    expect(
+      within(ticketList).getByText("Possible Spam / Unrelated Photo"),
+    ).toBeInTheDocument();
+    expect(within(ticketList).getByText("Needs Review")).toBeInTheDocument();
+
+    expect(
+      within(detailPanel).getByText("Possible Spam / Unrelated Photo"),
+    ).toBeInTheDocument();
+    expect(
+      within(detailPanel).getByText(
+        /ai flagged this submission as potentially unrelated to an electrical hazard\. staff review required before closing\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(detailPanel).getByLabelText(/^status$/i),
+    ).toHaveValue("needs_review");
+  });
+
+  it("does not show Possible Spam / Unrelated Photo badge when is_valid is true, omitted, or AI errored", async () => {
+    const validTicket: TicketItem = {
+      ...SAMPLE_TICKETS[0],
+      is_valid: true,
+    };
+    const omittedTicket: TicketItem = {
+      ...SAMPLE_TICKETS[1],
+      ai_result: null,
+    };
+    const errorTicket: TicketItem = {
+      ...SAMPLE_TICKETS[2],
+      status: "needs_review",
+      priority: null,
+      is_valid: null,
+      ai_result: {
+        is_valid: false,
+        hazard_type: "unknown",
+        confidence: 0.0,
+        error: "gemini_http_503",
+        mock: false,
+      },
+    };
+
+    sessionStorage.setItem("kseb_staff_key", "valid-demo-key");
+    vi.mocked(globalThis.fetch).mockImplementation(async (input) => {
+      if (String(input).endsWith("/clusters")) {
+        return jsonResponse([], 200);
+      }
+      return jsonResponse([validTicket, omittedTicket, errorTicket], 200);
+    });
+
+    render(<StaffDashboard />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/3 tickets shown/i)).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByText("Possible Spam / Unrelated Photo"),
+    ).not.toBeInTheDocument();
   });
 });

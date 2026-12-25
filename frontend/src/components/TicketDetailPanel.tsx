@@ -4,6 +4,7 @@ import {
   TICKET_STATUSES,
   formatHazardType,
   formatStatus,
+  isFlaggedUnrelatedPhoto,
   type Priority,
   type TicketItem,
   type TicketStatus,
@@ -90,6 +91,8 @@ export function TicketDetailPanel({
     }
   };
 
+  const isFlaggedSpam = isFlaggedUnrelatedPhoto(ticket);
+
   return (
     <section className="card detail-panel" aria-label="Ticket details">
       <div className="detail-panel__header">
@@ -106,6 +109,16 @@ export function TicketDetailPanel({
           <PriorityBadge priority={ticket.priority} />
         </div>
       </div>
+
+      {isFlaggedSpam && (
+        <div className="spam-review-notice" role="note">
+          <span className="spam-pill">Possible Spam / Unrelated Photo</span>
+          <p className="spam-review-notice__text">
+            AI flagged this submission as potentially unrelated to an electrical
+            hazard. Staff review required before closing.
+          </p>
+        </div>
+      )}
 
       <div className="detail-photo">
         {ticket.image_signed_url ? (

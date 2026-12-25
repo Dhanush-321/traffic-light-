@@ -7,6 +7,7 @@ import {
   fetchTickets,
   formatHazardType,
   formatStatus,
+  isFlaggedUnrelatedPhoto,
   patchTicket,
   type Priority,
   type TicketItem,
@@ -18,6 +19,8 @@ import { StaffTicketMap, type MapFocusTarget } from "./StaffTicketMap";
 import { TicketDetailPanel } from "./TicketDetailPanel";
 
 const SESSION_STORAGE_KEY = "kseb_staff_key";
+const SESSION_USERNAME_KEY = "kseb_staff_username";
+const DEFAULT_OPERATOR_NAME = "Operator";
 
 function formatShortTimestamp(isoString: string): string {
   const parsed = new Date(isoString);
@@ -56,13 +59,46 @@ function clearStoredKey(): void {
   }
 }
 
-interface StaffDashboardProps {
-  focusSection?: "map" | "clusters";
+function getStoredUsername(): string | null {
+  try {
+    const value = sessionStorage.getItem(SESSION_USERNAME_KEY);
+    return value && value.trim() ? value.trim() : null;
+  } catch {
+    return null;
+  }
 }
 
-export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
+function setStoredUsername(username: string): void {
+  try {
+    sessionStorage.setItem(SESSION_USERNAME_KEY, username);
+  } catch {
+    // Ignore storage restrictions; username stays in React state.
+  }
+}
+
+function clearStoredUsername(): void {
+  try {
+    sessionStorage.removeItem(SESSION_USERNAME_KEY);
+  } catch {
+    // Ignore storage restrictions.
+  }
+}
+
+interface StaffDashboardProps {
+  focusSection?: "map" | "clusters";
+  onAuthChange?: (signedIn: boolean) => void;
+}
+
+export function StaffDashboard({
+  focusSection = "map",
+  onAuthChange,
+}: StaffDashboardProps) {
   const alertsRef = useRef<HTMLElement | null>(null);
   const [staffKey, setStaffKey] = useState<string | null>(() => getStoredKey());
+  const [staffUsername, setStaffUsername] = useState<string>(
+    () => getStoredUsername() ?? DEFAULT_OPERATOR_NAME,
+  );
+  const [usernameInput, setUsernameInput] = useState("");
   const [keyInput, setKeyInput] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -82,17 +118,28 @@ export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const handleLock = useCallback((reason?: string) => {
-    clearStoredKey();
-    setStaffKey(null);
-    setTickets([]);
-    setClusters([]);
-    setFocusedClusterFeederId(null);
-    setMapFocusTarget(null);
-    setSelectedTicketId(null);
-    setLoadError(null);
-    setAuthError(reason ?? null);
-  }, []);
+  const handleLogout = useCallback(
+    (reason?: string) => {
+      clearStoredKey();
+      clearStoredUsername();
+      setStaffKey(null);
+      setStaffUsername(DEFAULT_OPERATOR_NAME);
+      setUsernameInput("");
+      setKeyInput("");
+      setShowKey(false);
+      setTickets([]);
+      setClusters([]);
+      setFocusedClusterFeederId(null);
+      setMapFocusTarget(null);
+      setSelectedTicketId(null);
+      setStatusFilter("");
+      setPriorityFilter("");
+      setLoadError(null);
+      setAuthError(reason ?? null);
+      onAuthChange?.(false);
+    },
+    [onAuthChange],
+  );
 
   const loadClusters = useCallback(async (activeKey: string) => {
     try {
@@ -131,7 +178,7 @@ export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
         void loadClusters(activeKey);
       } catch (error) {
         if (error instanceof TicketsApiError && error.statusCode === 401) {
-          handleLock(
+          handleLogout(
             "Invalid staff key. Please check your X-Staff-Key and try again.",
           );
           return;
@@ -145,7 +192,7 @@ export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
         setIsLoading(false);
       }
     },
-    [handleLock, loadClusters],
+    [handleLogout, loadClusters],
   );
 
   useEffect(() => {
@@ -177,11 +224,16 @@ export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
         status: statusFilter,
         priority: priorityFilter,
       });
+      const resolvedUsername = usernameInput.trim() || DEFAULT_OPERATOR_NAME;
       setStoredKey(trimmedKey);
+      setStoredUsername(resolvedUsername);
+      setStaffUsername(resolvedUsername);
+      setUsernameInput("");
       setTickets(initialTickets);
       setSelectedTicketId(initialTickets[0]?.id ?? null);
       setKeyInput("");
       setStaffKey(trimmedKey);
+      onAuthChange?.(true);
     } catch (error) {
       if (error instanceof TicketsApiError && error.statusCode === 401) {
         setAuthError(
@@ -210,14 +262,14 @@ export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
         void loadClusters(staffKey);
       } catch (error) {
         if (error instanceof TicketsApiError && error.statusCode === 401) {
-          handleLock(
+          handleLogout(
             "Your staff key was rejected. Please re-enter X-Staff-Key.",
           );
         }
         throw error;
       }
     },
-    [staffKey, handleLock, loadClusters],
+    [staffKey, handleLogout, loadClusters],
   );
 
   const handleFocusCluster = useCallback(
@@ -258,6 +310,25 @@ export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
 
         <section className="card auth-card" aria-label="Staff access">
           <form className="auth-form" onSubmit={handleUnlock} noValidate>
+            <div className="field">
+              <label className="field__label" htmlFor="staff-username-input">
+                Username <span className="field__optional">(display only)</span>
+              </label>
+              <input
+                id="staff-username-input"
+                className="text-input"
+                type="text"
+                autoComplete="username"
+                placeholder="Enter any operator username"
+                value={usernameInput}
+                disabled={isUnlocking}
+                onChange={(event) => {
+                  setUsernameInput(event.target.value);
+                  setAuthError(null);
+                }}
+              />
+            </div>
+
             <div className="field">
               <label className="field__label" htmlFor="staff-key-input">
                 Staff Key (X-Staff-Key)
@@ -313,9 +384,21 @@ export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
       <header className="dashboard-header">
         <div>
           <h1 className="page-title">Operations Dashboard</h1>
-          <p className="page-subtitle">
-            {tickets.length} ticket{tickets.length === 1 ? "" : "s"} shown
-          </p>
+          <div className="dashboard-header__meta">
+            <p className="page-subtitle">
+              {tickets.length} ticket{tickets.length === 1 ? "" : "s"} shown
+            </p>
+            <span className="operator-pill">
+              Signed in as <strong>{staffUsername}</strong>
+            </span>
+            <button
+              type="button"
+              className="btn-logout"
+              onClick={() => handleLogout()}
+            >
+              Log Out
+            </button>
+          </div>
         </div>
 
         <div className="dashboard-header__actions">
@@ -328,13 +411,6 @@ export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
             }
           >
             {isLoading ? "Refreshing…" : "Refresh"}
-          </button>
-          <button
-            type="button"
-            className="btn btn--secondary btn--small"
-            onClick={() => handleLock()}
-          >
-            Lock / Change Key
           </button>
         </div>
       </header>
@@ -499,6 +575,14 @@ export function StaffDashboard({ focusSection = "map" }: StaffDashboardProps) {
                           <span className="simulated-pill">Simulated</span>
                         )}
                       </p>
+
+                      {isFlaggedUnrelatedPhoto(ticket) && (
+                        <div className="ticket-card__flags">
+                          <span className="spam-pill">
+                            Possible Spam / Unrelated Photo
+                          </span>
+                        </div>
+                      )}
 
                       <p className="ticket-card__meta">
                         <span className="mono">

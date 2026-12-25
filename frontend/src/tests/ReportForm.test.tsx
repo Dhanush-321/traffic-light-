@@ -321,4 +321,105 @@ describe("ReportForm", () => {
     expect(screen.getByText("3")).toBeInTheDocument();
     expect(screen.getByText(/p1 — critical/i)).toBeInTheDocument();
   });
+
+  it("immediately shows danger warning modal on snapped wire selection without API call and preserves form state", async () => {
+    const user = userEvent.setup();
+    render(<ReportForm />);
+
+    const photo = createMockJpegFile("pole.jpg", 2048);
+    await user.upload(screen.getByLabelText(/photo of the fault/i), photo);
+    await user.type(
+      screen.getByLabelText(/description/i),
+      "Sparking cable near school gate",
+    );
+
+    await user.selectOptions(
+      screen.getByLabelText(/suspected hazard type/i),
+      "snapped_wire",
+    );
+
+    const dialog = screen.getByRole("alertdialog", {
+      name: /danger: stay away from fallen power lines/i,
+    });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    const callLink = screen.getByRole("link", {
+      name: /call kseb helpline \(1912\)/i,
+    });
+    expect(callLink).toHaveAttribute("href", "tel:1912");
+    expect(callLink).toHaveFocus();
+    expect(screen.getByRole("link", { name: "112" })).toHaveAttribute(
+      "href",
+      "tel:112",
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /i am safe — continue report/i }),
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/suspected hazard type/i)).toHaveValue(
+      "snapped_wire",
+    );
+    expect(screen.getByLabelText(/description/i)).toHaveValue(
+      "Sparking cable near school gate",
+    );
+    expect(
+      screen.getByAltText(/preview of the fault photo/i),
+    ).toBeInTheDocument();
+  });
+
+  it("closes danger warning modal on Escape without clearing form state", async () => {
+    const user = userEvent.setup();
+    render(<ReportForm />);
+
+    await user.type(screen.getByLabelText(/description/i), "Pole down");
+    await user.selectOptions(
+      screen.getByLabelText(/suspected hazard type/i),
+      "fallen_pole",
+    );
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/description/i)).toHaveValue("Pole down");
+    expect(screen.getByLabelText(/suspected hazard type/i)).toHaveValue(
+      "fallen_pole",
+    );
+  });
+
+  it("triggers danger warning once when uploading a critical-keyword filename", async () => {
+    const user = userEvent.setup();
+    render(<ReportForm />);
+
+    await user.upload(
+      screen.getByLabelText(/photo of the fault/i),
+      createMockJpegFile("snapped_wire.jpg", 2048),
+    );
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: /i am safe — continue report/i }),
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+    // Selecting a critical hazard afterward should not reopen the modal again
+    await user.selectOptions(
+      screen.getByLabelText(/suspected hazard type/i),
+      "snapped_wire",
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("does not show danger warning modal for non-critical hazards", async () => {
+    const user = userEvent.setup();
+    render(<ReportForm />);
+
+    await user.selectOptions(
+      screen.getByLabelText(/suspected hazard type/i),
+      "lamp_out",
+    );
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
 });

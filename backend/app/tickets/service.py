@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -8,6 +9,16 @@ from app.db.storage import ImageStorage, StorageError
 from app.tickets.models import Priority, TicketItem, TicketStatus, TicketUpdateRequest
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_is_valid(ai_result: dict[str, Any] | None) -> bool | None:
+    """Expose AI validity without mislabelling AI errors or simulator events as spam."""
+    if not isinstance(ai_result, dict):
+        return None
+    if ai_result.get("error") or ai_result.get("simulated"):
+        return None
+    value = ai_result.get("is_valid")
+    return value if isinstance(value, bool) else None
 
 
 def _to_ticket_item(
@@ -45,6 +56,7 @@ def _to_ticket_item(
         image_signed_url=image_signed_url,
         description=record.latest_description,
         ai_result=record.latest_ai_result,
+        is_valid=_extract_is_valid(record.latest_ai_result),
         source=record.latest_source,  # type: ignore[arg-type]
     )
 

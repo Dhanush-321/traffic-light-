@@ -1,20 +1,50 @@
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   submitReport,
   type ReportCreateResponse,
 } from "../api/reports";
-import { formatHazardType, formatStatus } from "../api/tickets";
+import {
+  formatHazardType,
+  formatStatus,
+  type HazardType,
+} from "../api/tickets";
 import {
   DEFAULT_LOCATION,
   MAX_DESCRIPTION_LENGTH,
   type Coordinates,
 } from "../config";
+import { DangerWarningModal } from "./DangerWarningModal";
 import { LocationPickerMap } from "./LocationPickerMap";
 import { PhotoPicker } from "./PhotoPicker";
 import { PriorityBadge } from "./PriorityBadge";
 import { SafetyBanner } from "./SafetyBanner";
 
+type SelectableHazardType = "" | Exclude<HazardType, "unknown">;
+
+const HAZARD_OPTIONS: ReadonlyArray<{
+  value: SelectableHazardType;
+  label: string;
+}> = [
+  { value: "", label: "Not sure — let AI detect from photo" },
+  { value: "snapped_wire", label: "Snapped Wire / Fallen Power Line" },
+  { value: "fallen_pole", label: "Fallen / Broken Pole" },
+  { value: "tree_on_line", label: "Tree on Power Line" },
+  { value: "leaning_pole", label: "Leaning Pole" },
+  { value: "lamp_out", label: "Streetlight Lamp Out" },
+];
+
+const CRITICAL_LINE_HAZARDS: ReadonlySet<SelectableHazardType> = new Set([
+  "snapped_wire",
+  "fallen_pole",
+  "tree_on_line",
+]);
+
+const CRITICAL_FILENAME_RE = /(wire|line|fallen|snap)/i;
+
 export function ReportForm() {
+  const [hazardType, setHazardType] = useState<SelectableHazardType>("");
+  const [showDangerWarning, setShowDangerWarning] = useState(false);
+  const hasWarnedRef = useRef(false);
   const [image, setImage] = useState<File | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [location, setLocation] = useState<Coordinates>(DEFAULT_LOCATION);
@@ -24,13 +54,46 @@ export function ReportForm() {
   const [submittedReport, setSubmittedReport] =
     useState<ReportCreateResponse | null>(null);
 
+  const triggerDangerWarningOnce = useCallback(() => {
+    if (hasWarnedRef.current) {
+      return;
+    }
+    hasWarnedRef.current = true;
+    setShowDangerWarning(true);
+  }, []);
+
+  const handleDismissDangerWarning = useCallback(() => {
+    setShowDangerWarning(false);
+  }, []);
+
+  const handleHazardChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    const nextValue = event.target.value as SelectableHazardType;
+    setHazardType(nextValue);
+    setSubmitError(null);
+    if (CRITICAL_LINE_HAZARDS.has(nextValue)) {
+      triggerDangerWarningOnce();
+    } else if (!image || !CRITICAL_FILENAME_RE.test(image.name)) {
+      hasWarnedRef.current = false;
+    }
+  };
+
   const handlePhotoSelect = useCallback(
     (selectedFile: File | null, error: string | null) => {
       setImage(selectedFile);
       setPhotoError(error);
       setSubmitError(null);
+      if (
+        selectedFile &&
+        !error &&
+        (CRITICAL_LINE_HAZARDS.has(hazardType) ||
+          CRITICAL_FILENAME_RE.test(selectedFile.name))
+      ) {
+        triggerDangerWarningOnce();
+      } else if (!selectedFile && !CRITICAL_LINE_HAZARDS.has(hazardType)) {
+        hasWarnedRef.current = false;
+      }
     },
-    [],
+    [hazardType, triggerDangerWarningOnce],
   );
 
   const handleLocationChange = useCallback((coords: Coordinates) => {
@@ -39,6 +102,9 @@ export function ReportForm() {
   }, []);
 
   const handleReset = () => {
+    setHazardType("");
+    setShowDangerWarning(false);
+    hasWarnedRef.current = false;
     setImage(null);
     setPhotoError(null);
     setDescription("");
@@ -161,6 +227,30 @@ export function ReportForm() {
         noValidate
         aria-busy={isSubmitting}
       >
+        <div className="field">
+          <label className="field__label" htmlFor="fault-hazard-type">
+            Suspected hazard type{" "}
+            <span className="field__optional">(optional)</span>
+          </label>
+          <select
+            id="fault-hazard-type"
+            className="select"
+            disabled={isSubmitting}
+            value={hazardType}
+            onChange={handleHazardChange}
+          >
+            {HAZARD_OPTIONS.map((option) => (
+              <option key={option.value || "auto"} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <p className="field__hint">
+            Used for instant safety warnings only. Final classification is
+            confirmed during AI and staff triage.
+          </p>
+        </div>
+
         <PhotoPicker
           file={image}
           error={photoError}
@@ -207,6 +297,11 @@ export function ReportForm() {
           {isSubmitting ? "Submitting report…" : "Submit report"}
         </button>
       </form>
+
+      <DangerWarningModal
+        isOpen={showDangerWarning}
+        onDismiss={handleDismissDangerWarning}
+      />
     </div>
   );
 }

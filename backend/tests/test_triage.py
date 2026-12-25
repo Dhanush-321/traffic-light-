@@ -417,3 +417,183 @@ def test_post_report_survives_unexpected_triage_exception(
     assert body["status"] == "needs_review"
     assert len(fake_repo.reports) == 1
     assert fake_repo.reports[0]["ai_result"]["error"] == "triage_unexpected_error"
+
+
+def _gemini_ok_response(hazard_type: str = "fallen_pole", confidence: float = 0.93) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "text": json.dumps(
+                                    {
+                                        "is_valid": True,
+                                        "hazard_type": hazard_type,
+                                        "confidence": confidence,
+                                    }
+                                )
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+    )
+
+
+def test_settings_gemini_models_defaults_and_deduplication() -> None:
+    defaults = Settings(_env_file=None)
+    assert defaults.gemini_model == "gemini-3.5-flash-lite"
+    assert defaults.gemini_fallback_models == "gemini-3.8-flash,gemini-3.1-flash-lite"
+    assert defaults.gemini_models == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.1-flash-lite",
+    ]
+
+    custom = Settings(
+        _env_file=None,
+        gemini_model=" gemini-3.5-flash-lite ",
+        gemini_fallback_models=" , gemini-3.8-flash , gemini-3.5-flash-lite , gemini-3.1-flash-lite , ",
+    )
+    assert custom.gemini_models == [
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-3.1-flash-lite",
+    ]
+
+
+def test_gemini_fallback_503_then_second_model_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    responses = iter(
+        [
+            httpx.Response(503, json={"error": {"message": "UNAVAILABLE"}}),
+            _gemini_ok_response("fallen_pole", 0.93),
+        ]
+    )
+    captured = _mock_httpx_client(monkeypatch, lambda _req: next(responses))
+    triage = GeminiTriageClient(
+        api_key="super-secret-gemini-key",
+        model="gemini-3.5-flash-lite",
+        fallback_models="gemini-3.8-flash,gemini-3.1-flash-lite",
+    )
+
+    with caplog.at_level("WARNING"):
+        outcome = triage.classify(
+            image_bytes=VALID_JPEG_BYTES,
+            content_type="image/jpeg",
+            description="Pole down",
+        )
+
+    assert len(captured) == 2
+    assert "/models/gemini-3.5-flash-lite:generateContent" in captured[0].url.path
+    assert "/models/gemini-3.8-flash:generateContent" in captured[1].url.path
+    assert outcome.hazard_type == "fallen_pole"
+    assert outcome.priority == "P1"
+    assert outcome.status == "reported"
+    assert "gemini-3.5-flash-lite" in caplog.text
+    assert "503" in caplog.text
+    assert "super-secret-gemini-key" not in caplog.text
+
+
+def test_gemini_fallback_429_then_503_then_third_model_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    responses = iter(
+        [
+            httpx.Response(429, json={"error": {"message": "quota exceeded"}}),
+            httpx.Response(503, json={"error": {"message": "UNAVAILABLE"}}),
+            _gemini_ok_response("leaning_pole", 0.87),
+        ]
+    )
+    captured = _mock_httpx_client(monkeypatch, lambda _req: next(responses))
+    triage = GeminiTriageClient(
+        api_key="test-gemini-key",
+        model="gemini-3.5-flash-lite",
+        fallback_models="gemini-3.8-flash,gemini-3.1-flash-lite",
+    )
+
+    outcome = triage.classify(
+        image_bytes=VALID_JPEG_BYTES,
+        content_type="image/jpeg",
+        description="Leaning pole",
+    )
+
+    assert len(captured) == 3
+    assert "/models/gemini-3.5-flash-lite:generateContent" in captured[0].url.path
+    assert "/models/gemini-3.8-flash:generateContent" in captured[1].url.path
+    assert "/models/gemini-3.1-flash-lite:generateContent" in captured[2].url.path
+    assert outcome.hazard_type == "leaning_pole"
+    assert outcome.priority == "P2"
+    assert outcome.status == "reported"
+
+
+def test_gemini_fallback_all_models_503_falls_back_safely_and_report_still_201(
+    monkeypatch: pytest.MonkeyPatch,
+    test_settings: Settings,
+    fake_repo: FakeRepository,
+    fake_storage: FakeStorage,
+) -> None:
+    captured = _mock_httpx_client(
+        monkeypatch,
+        lambda _req: httpx.Response(503, json={"error": {"message": "UNAVAILABLE"}}),
+    )
+    triage = GeminiTriageClient(
+        api_key="test-gemini-key",
+        model="gemini-3.5-flash-lite",
+        fallback_models="gemini-3.8-flash,gemini-3.1-flash-lite",
+    )
+
+    app = create_app()
+    app.dependency_overrides[get_app_settings] = lambda: test_settings
+    app.dependency_overrides[get_repository] = lambda: fake_repo
+    app.dependency_overrides[get_storage] = lambda: fake_storage
+    app.dependency_overrides[get_triage_client] = lambda: triage
+    local_client = TestClient(app)
+
+    resp = local_client.post(
+        "/reports",
+        data={"latitude": "11.8745", "longitude": "75.3704"},
+        files={"image": ("pole.jpg", VALID_JPEG_BYTES, "image/jpeg")},
+    )
+
+    assert len(captured) == 3
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["hazard_type"] == "unknown"
+    assert body["priority"] is None
+    assert body["status"] == "needs_review"
+    assert fake_repo.reports[0]["ai_result"]["error"] == "gemini_http_503"
+
+
+@pytest.mark.parametrize("status_code", [400, 403])
+def test_gemini_fallback_does_not_retry_non_retryable_client_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    status_code: int,
+) -> None:
+    captured = _mock_httpx_client(
+        monkeypatch,
+        lambda _req: httpx.Response(status_code, json={"error": {"message": "client error"}}),
+    )
+    triage = GeminiTriageClient(
+        api_key="test-gemini-key",
+        model="gemini-3.5-flash-lite",
+        fallback_models="gemini-3.8-flash,gemini-3.1-flash-lite",
+    )
+
+    outcome = triage.classify(
+        image_bytes=VALID_JPEG_BYTES,
+        content_type="image/jpeg",
+        description=None,
+    )
+
+    assert len(captured) == 1
+    assert outcome.hazard_type == "unknown"
+    assert outcome.priority is None
+    assert outcome.status == "needs_review"
+    assert outcome.ai_result["error"] == f"gemini_http_{status_code}"

@@ -34,12 +34,27 @@ function PoleWatchLogo() {
   );
 }
 
+const SESSION_STORAGE_KEY = "kseb_staff_key";
+const SESSION_USERNAME_KEY = "kseb_staff_username";
+
+function hasStoredStaffKey(): boolean {
+  try {
+    return Boolean(sessionStorage.getItem(SESSION_STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
 export function App() {
   const [activeView, setActiveView] = useState<AppView>("home");
   const [dashboardFocus, setDashboardFocus] = useState<"map" | "clusters">(
     "map",
   );
   const [mockAi, setMockAi] = useState(false);
+  const [isStaffSignedIn, setIsStaffSignedIn] = useState<boolean>(() =>
+    hasStoredStaffKey(),
+  );
+  const [authVersion, setAuthVersion] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -55,6 +70,19 @@ export function App() {
 
   const openDashboard = (focus: "map" | "clusters") => {
     setDashboardFocus(focus);
+    setActiveView("dashboard");
+  };
+
+  const handleNavbarLogout = () => {
+    try {
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      sessionStorage.removeItem(SESSION_USERNAME_KEY);
+    } catch {
+      // Ignore storage restrictions.
+    }
+    setIsStaffSignedIn(false);
+    setAuthVersion((version) => version + 1);
+    setDashboardFocus("map");
     setActiveView("dashboard");
   };
 
@@ -118,13 +146,23 @@ export function App() {
             </button>
           </nav>
 
-          <button
-            type="button"
-            className="btn-staff-login"
-            onClick={() => openDashboard("map")}
-          >
-            Staff Login
-          </button>
+          {isStaffSignedIn ? (
+            <button
+              type="button"
+              className="btn-staff-login btn-staff-login--logout"
+              onClick={handleNavbarLogout}
+            >
+              Log Out
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-staff-login"
+              onClick={() => openDashboard("map")}
+            >
+              Staff Login
+            </button>
+          )}
         </div>
       </header>
 
@@ -139,10 +177,17 @@ export function App() {
         {activeView === "home" && <HeroLanding onNavigate={setActiveView} />}
         {activeView === "report" && <ReportForm />}
         {activeView === "dashboard" && (
-          <StaffDashboard focusSection={dashboardFocus} />
+          <StaffDashboard
+            key={authVersion}
+            focusSection={dashboardFocus}
+            onAuthChange={setIsStaffSignedIn}
+          />
         )}
         {activeView === "simulator" && (
-          <SimulatorHub onOpenDashboard={() => openDashboard("map")} />
+          <SimulatorHub
+            key={authVersion}
+            onOpenDashboard={() => openDashboard("map")}
+          />
         )}
       </main>
 

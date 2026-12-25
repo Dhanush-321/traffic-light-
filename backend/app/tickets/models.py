@@ -41,6 +41,7 @@ class TicketItem(BaseModel):
     image_signed_url: str | None = None
     description: str | None = None
     ai_result: dict[str, Any] | None = None
+    is_valid: bool | None = None
     source: ReportSource = "citizen"
 
 

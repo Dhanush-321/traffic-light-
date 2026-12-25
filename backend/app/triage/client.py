@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 import base64
 import json
 import logging
@@ -35,6 +36,29 @@ TRIAGE_PROMPT = (
 )
 
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+
+RETRYABLE_HTTP_STATUSES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
+
+
+def build_model_chain(
+    primary: str,
+    fallbacks: str | Sequence[str] | None = None,
+) -> list[str]:
+    """Build an ordered, deduplicated Gemini model list, stripping whitespace and blanks."""
+    raw_items: list[str] = [primary]
+    if isinstance(fallbacks, str):
+        raw_items.extend(fallbacks.split(","))
+    elif fallbacks is not None:
+        raw_items.extend(fallbacks)
+
+    seen: set[str] = set()
+    models: list[str] = []
+    for item in raw_items:
+        name = item.strip()
+        if name and name not in seen:
+            seen.add(name)
+            models.append(name)
+    return models
 
 
 def _has_keyword(text: str, keywords: tuple[str, ...]) -> bool:
@@ -150,12 +174,14 @@ class GeminiTriageClient:
         self,
         *,
         api_key: str,
-        model: str = "gemini-3.8-flash",
+        model: str = "gemini-3.5-flash-lite",
+        fallback_models: str | Sequence[str] | None = None,
         confidence_threshold: float = 0.6,
         timeout_seconds: float = 30.0,
     ) -> None:
         self._api_key = api_key
-        self._model = model
+        self._models = build_model_chain(model, fallback_models)
+        self._model = self._models[0] if self._models else ""
         self._confidence_threshold = confidence_threshold
         self._timeout_seconds = timeout_seconds
 
@@ -165,6 +191,7 @@ class GeminiTriageClient:
         image_bytes: bytes,
         content_type: str,
         description: str | None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         prompt = TRIAGE_PROMPT
         if description:
@@ -187,7 +214,7 @@ class GeminiTriageClient:
                 "required": ["is_valid", "hazard_type", "confidence"],
             },
         }
-        model_lower = self._model.lower()
+        model_lower = (model or self._model).lower()
         if "gemini-2.5" in model_lower:
             generation_config["thinkingConfig"] = {"thinkingBudget": 0}
         elif "gemini-3" in model_lower:
@@ -226,81 +253,126 @@ class GeminiTriageClient:
                 is_mock=False,
             )
 
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self._model}:generateContent"
-        )
+        if not self._models:
+            logger.warning("No Gemini model configured; falling back to needs_review")
+            return decide_triage_outcome(
+                None,
+                confidence_threshold=self._confidence_threshold,
+                error_reason="gemini_model_not_configured",
+                is_mock=False,
+            )
+
         headers = {
             "x-goog-api-key": self._api_key,
             "Content-Type": "application/json",
         }
-        body = self._build_request_body(
-            image_bytes=image_bytes,
-            content_type=content_type,
-            description=description,
-        )
 
-        try:
-            with httpx.Client(timeout=self._timeout_seconds) as client:
-                response = client.post(url, headers=headers, json=body)
-        except httpx.TimeoutException as exc:
-            logger.warning(
-                "Gemini triage request timed out after %.1fs (model=%s): %s",
-                self._timeout_seconds,
-                self._model,
-                exc,
-            )
-            return decide_triage_outcome(
-                None,
-                confidence_threshold=self._confidence_threshold,
-                error_reason="gemini_timeout",
-                is_mock=False,
-            )
-        except httpx.HTTPError as exc:
-            logger.warning(
-                "Gemini triage network error (model=%s): %s",
-                self._model,
-                exc,
-            )
-            return decide_triage_outcome(
-                None,
-                confidence_threshold=self._confidence_threshold,
-                error_reason="gemini_network_error",
-                is_mock=False,
-            )
+        last_error_reason = "gemini_http_503"
+        with httpx.Client(timeout=self._timeout_seconds) as client:
+            for index, current_model in enumerate(self._models):
+                url = (
+                    "https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{current_model}:generateContent"
+                )
+                body = self._build_request_body(
+                    image_bytes=image_bytes,
+                    content_type=content_type,
+                    description=description,
+                    model=current_model,
+                )
 
-        if response.status_code >= 400:
-            logger.warning(
-                "Gemini triage returned HTTP %s (model=%s): %s",
-                response.status_code,
-                self._model,
-                response.text[:1000],
-            )
-            return decide_triage_outcome(
-                None,
-                confidence_threshold=self._confidence_threshold,
-                error_reason=f"gemini_http_{response.status_code}",
-                is_mock=False,
-            )
+                try:
+                    response = client.post(url, headers=headers, json=body)
+                except httpx.TimeoutException as exc:
+                    logger.warning(
+                        "Gemini triage request timed out after %.1fs (model=%s): %s",
+                        self._timeout_seconds,
+                        current_model,
+                        exc,
+                    )
+                    return decide_triage_outcome(
+                        None,
+                        confidence_threshold=self._confidence_threshold,
+                        error_reason="gemini_timeout",
+                        is_mock=False,
+                    )
+                except httpx.HTTPError as exc:
+                    logger.warning(
+                        "Gemini triage network error (model=%s): %s",
+                        current_model,
+                        exc,
+                    )
+                    return decide_triage_outcome(
+                        None,
+                        confidence_threshold=self._confidence_threshold,
+                        error_reason="gemini_network_error",
+                        is_mock=False,
+                    )
 
-        try:
-            response_json = response.json()
-            triage_payload = _extract_gemini_json(response_json)
-        except (ValueError, KeyError, IndexError, TypeError):
-            logger.warning(
-                "Gemini triage returned malformed JSON (model=%s): %s",
-                self._model,
-                response.text[:1000],
-            )
-            return decide_triage_outcome(
-                None,
-                confidence_threshold=self._confidence_threshold,
-                error_reason="gemini_invalid_json",
-                is_mock=False,
-            )
+                if response.status_code in RETRYABLE_HTTP_STATUSES:
+                    last_error_reason = f"gemini_http_{response.status_code}"
+                    has_next = index + 1 < len(self._models)
+                    if has_next:
+                        logger.warning(
+                            "Gemini model %s failed with HTTP %s; trying fallback %s: %s",
+                            current_model,
+                            response.status_code,
+                            self._models[index + 1],
+                            response.text[:1000],
+                        )
+                        continue
+                    logger.warning(
+                        "Gemini triage returned HTTP %s (model=%s, chain exhausted): %s",
+                        response.status_code,
+                        current_model,
+                        response.text[:1000],
+                    )
+                    return decide_triage_outcome(
+                        None,
+                        confidence_threshold=self._confidence_threshold,
+                        error_reason=last_error_reason,
+                        is_mock=False,
+                    )
+
+                if response.status_code >= 400:
+                    logger.warning(
+                        "Gemini triage returned non-retryable HTTP %s (model=%s): %s",
+                        response.status_code,
+                        current_model,
+                        response.text[:1000],
+                    )
+                    return decide_triage_outcome(
+                        None,
+                        confidence_threshold=self._confidence_threshold,
+                        error_reason=f"gemini_http_{response.status_code}",
+                        is_mock=False,
+                    )
+
+                try:
+                    response_json = response.json()
+                    triage_payload = _extract_gemini_json(response_json)
+                except (ValueError, KeyError, IndexError, TypeError):
+                    logger.warning(
+                        "Gemini triage returned malformed JSON (model=%s): %s",
+                        current_model,
+                        response.text[:1000],
+                    )
+                    return decide_triage_outcome(
+                        None,
+                        confidence_threshold=self._confidence_threshold,
+                        error_reason="gemini_invalid_json",
+                        is_mock=False,
+                    )
+
+                return decide_triage_outcome(
+                    triage_payload,
+                    confidence_threshold=self._confidence_threshold,
+                    is_mock=False,
+                )
 
         return decide_triage_outcome(
-            triage_payload,
+            None,
             confidence_threshold=self._confidence_threshold,
+            error_reason=last_error_reason,
             is_mock=False,
         )

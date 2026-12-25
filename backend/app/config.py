@@ -23,7 +23,8 @@ class Settings(BaseSettings):
 
     # Gemini AI triage settings (loaded from .env)
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_models: str = "gemini-3.8-flash,gemini-3.1-flash-lite"
     mock_ai: bool = False
     ai_confidence_threshold: float = 0.6
     ai_timeout_seconds: float = 30.0
@@ -46,6 +47,19 @@ class Settings(BaseSettings):
     signed_url_expires_seconds: int = 3600  # 1 hour
     db_connect_timeout_seconds: int = 10
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    @property
+    def gemini_models(self) -> list[str]:
+        """Ordered, deduplicated list of Gemini models (primary followed by fallbacks)."""
+        raw_items = [self.gemini_model, *self.gemini_fallback_models.split(",")]
+        seen: set[str] = set()
+        models: list[str] = []
+        for item in raw_items:
+            name = item.strip()
+            if name and name not in seen:
+                seen.add(name)
+                models.append(name)
+        return models
 
 
 @lru_cache
