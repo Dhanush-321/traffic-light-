@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from app.clustering.rules import (
     choose_escalated_hazard,
     choose_escalated_priority,
+    choose_merged_status,
 )
 
 
@@ -215,17 +216,29 @@ class PostgresRepository:
                             incoming_priority=priority,
                             incoming_hazard=hazard_type,
                         )
+                        merged_status = choose_merged_status(
+                            existing_status=existing_row["status"],
+                            incoming_status=status,
+                            existing_priority=existing_row["priority"],
+                            incoming_priority=priority,
+                        )
                         ticket_row = conn.execute(
                             """
                             UPDATE public.tickets
                             SET
+                                status = %s,
                                 priority = %s::text,
                                 hazard_type = %s,
                                 updated_at = now()
                             WHERE id = %s
                             RETURNING id, feeder_id, hazard_type, priority, status
                             """,
-                            (merged_priority, merged_hazard, existing_row["id"]),
+                            (
+                                merged_status,
+                                merged_priority,
+                                merged_hazard,
+                                existing_row["id"],
+                            ),
                         ).fetchone()
                         if ticket_row is None:
                             raise DatabaseError("Duplicate ticket update returned no row.")

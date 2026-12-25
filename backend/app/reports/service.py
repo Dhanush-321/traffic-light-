@@ -52,7 +52,7 @@ def _detect_image_extension(content_type: str, data: bytes) -> str | None:
     return None
 
 
-async def _read_and_validate_image(
+def _read_and_validate_image(
     image: UploadFile,
     settings: Settings,
 ) -> tuple[bytes, str, str]:
@@ -66,7 +66,7 @@ async def _read_and_validate_image(
     chunks: list[bytes] = []
     total_bytes = 0
     while True:
-        chunk = await image.read(READ_CHUNK_SIZE)
+        chunk = image.file.read(READ_CHUNK_SIZE)
         if not chunk:
             break
         total_bytes += len(chunk)
@@ -87,7 +87,7 @@ async def _read_and_validate_image(
     return data, content_type, extension
 
 
-async def create_report(
+def create_report(
     *,
     image: UploadFile,
     latitude: float,
@@ -103,7 +103,7 @@ async def create_report(
         description,
         settings.max_description_length,
     )
-    data, content_type, extension = await _read_and_validate_image(image, settings)
+    data, content_type, extension = _read_and_validate_image(image, settings)
 
     try:
         image_path = storage.upload(

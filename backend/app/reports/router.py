@@ -21,7 +21,7 @@ router = APIRouter(tags=["reports"])
     response_model=ReportCreateResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def post_report(
+def post_report(
     image: UploadFile = File(...),
     latitude: float = Form(...),
     longitude: float = Form(...),
@@ -31,7 +31,7 @@ async def post_report(
     triage_client: TriageClient = Depends(get_triage_client),
     settings: Settings = Depends(get_app_settings),
 ) -> ReportCreateResponse:
-    return await create_report(
+    return create_report(
         image=image,
         latitude=latitude,
         longitude=longitude,

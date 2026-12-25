@@ -34,3 +34,21 @@ def choose_escalated_hazard(
     if existing_hazard == "unknown" and incoming_hazard != "unknown":
         return incoming_hazard
     return existing_hazard
+
+
+def choose_merged_status(
+    *,
+    existing_status: str,
+    incoming_status: str,
+    existing_priority: str | None,
+    incoming_priority: str | None,
+) -> str:
+    """Promote needs_review to reported on confirmed merge without overriding active states."""
+    if existing_status != "needs_review":
+        return existing_status
+    if incoming_status != "needs_review" or (
+        PRIORITY_RANK.get(incoming_priority, 0)
+        > PRIORITY_RANK.get(existing_priority, 0)
+    ):
+        return "reported"
+    return "needs_review"

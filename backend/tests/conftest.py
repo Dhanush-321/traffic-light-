@@ -15,6 +15,7 @@ from app.clustering.rules import (
     ACTIVE_EXCLUDED_STATUSES,
     choose_escalated_hazard,
     choose_escalated_priority,
+    choose_merged_status,
 )
 from app.config import Settings
 from app.db.repository import (
@@ -243,6 +244,7 @@ class FakeRepository:
             candidates.sort(key=lambda item: (item[0], item[1]))
             matched = candidates[0][2]
             existing_priority = matched["priority"]
+            existing_status = matched["status"]
             matched["priority"] = choose_escalated_priority(
                 existing_priority,
                 priority,
@@ -252,6 +254,12 @@ class FakeRepository:
                 existing_hazard=matched["hazard_type"],
                 incoming_priority=priority,
                 incoming_hazard=hazard_type,
+            )
+            matched["status"] = choose_merged_status(
+                existing_status=existing_status,
+                incoming_status=status,
+                existing_priority=existing_priority,
+                incoming_priority=priority,
             )
             matched["updated_at"] = now
             ticket_id = matched["id"]
